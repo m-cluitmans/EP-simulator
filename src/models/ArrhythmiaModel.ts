@@ -1,572 +1,461 @@
-import { TissueParams, TissueData, TissueSimulationResults, initializeTissue, stepTissue, applyTissueStimulus } from './TissueModel';
+/**
+ * Arrhythmia model: S1-S2 protocol on the 2D tissue model, with optional
+ * fibrosis (non-conducting cells), a repolarization gradient, and automatic
+ * detection of reentry and unidirectional block of the S2 wave.
+ *
+ * Uses the same solver as the Tissue tab (runTissue): stimulus as a current,
+ * no-flux around non-conducting cells, fixed dt = 0.05 ms.
+ */
+
+import {
+  TissueParams,
+  TissueSimulationResults,
+  StimulusRegion,
+  DEFAULT_SAVE_INTERVAL,
+  runTissue,
+  rectCells,
+  markDisc,
+  maskFraction,
+  resolveTissueParams
+} from './TissueModel';
+
+export interface Rect {
+  row: number;    // top row
+  col: number;    // left column
+  width: number;  // columns
+  height: number; // rows
+}
+
+export interface CircleRegion {
+  row: number;    // centre row
+  col: number;    // centre column
+  radius: number; // cells
+}
 
 export interface ArrhythmiaSimulationParams extends TissueParams {
   s1Amplitude: number;
   s1Duration: number;
   s1StartTime: number;
-  s2Amplitude: number;
+  s2Amplitude: number;   // 0 disables S2
   s2Duration: number;
-  s2StartTime: number;
-  s1Location: { row: number, col: number, width: number, height: number };
-  s2Location: { row: number, col: number, width: number, height: number };
-  fibrosisPattern: string;
-  fibrosisDensity: number;
+  s2StartTime: number;   // = s1StartTime + coupling interval
+  s1Location: Rect;
+  s2Location: Rect;
+  fibrosisPattern: string; // 'none' | 'diffuse' | 'compact' | 'patchy' | 'circular'
+  fibrosisDensity: number; // target fibrotic fraction (0..1); ignored for 'circular'
   simulationDuration: number;
   saveInterval: number;
+  fibrosisSeed?: number;
+  /** Centre and radius of the 'circular' scar. */
+  scar?: CircleRegion;
+  /** Linear tau_close gradient, left column to right column (ms). null/undefined = uniform. */
+  repolarizationGradient?: { left: number; right: number } | null;
+}
+
+export type S2Outcome = 'none' | 'no-capture' | 'conducted' | 'unidirectional-block';
+export type Side = 'left' | 'right' | 'top' | 'bottom';
+export type SideResult = 'conducted' | 'blocked' | 'n/a';
+
+export interface ReentryAnalysis {
+  detected: boolean;
+  /** Number of cells that activated more often than the stimuli explain (detected needs >= MIN_REENTRY_CELLS). */
+  cellCount: number;
+  /** Time (ms) of the first extra (reentrant) activation, or null. */
+  firstTime: number | null;
+  /** Time (ms) of the last extra activation, or null. */
+  lastTime: number | null;
+  /** Largest number of extra activations of a single cell (= completed reentrant cycles). */
+  cycles: number;
+  /** True when reentrant activations are still happening in the last 300 ms of the run. */
+  sustained: boolean;
+}
+
+export interface S2Analysis {
+  outcome: S2Outcome;
+  sides: Record<Side, SideResult>;
 }
 
 export interface ArrhythmiaResults extends TissueSimulationResults {
   reentryDetected: boolean;
   blockDetected: boolean;
-  reentryLocations?: { row: number, col: number }[];
-  blockLocations?: { row: number, col: number }[];
+  /** Up to 20 cells where reentry first showed up (earliest extra activations). */
+  reentryLocations: { row: number; col: number }[];
+  /** Cells just outside the S2 region on the side(s) where the S2 wave blocked. */
+  blockLocations: { row: number; col: number }[];
+  reentry: ReentryAnalysis;
+  s2: S2Analysis;
+  /** Actual fraction of non-conducting (fibrotic) cells, 0..1. */
+  fibroticFraction: number;
+  /** Activations per cell explained by the stimuli (1 for S1, 2 with S2). */
+  expectedActivations: number;
 }
 
+/** Distance (cells) outside the S2 region at which conduction is checked. */
+export const S2_PROBE_DISTANCE = 3;
+/** A side reached more than this many ms after the fastest side counts as blocked. */
+export const S2_BLOCK_DELAY = 40;
+/** If no side is reached within this many ms after S2, S2 did not capture. */
+export const S2_CAPTURE_WINDOW = 120;
+/** Reentry counts as sustained if extra activations occur within this many ms of the end. */
+export const SUSTAINED_WINDOW = 300;
 /**
- * Apply the S1-S2 protocol to tissue, respecting fibrotic regions
+ * A response that starts while the cell is being stimulated and lasts less than this
+ * fraction of the tissue's median first-beat APD is a graded (local) response to the
+ * current in still-refractory tissue, not an action potential. It is not counted as
+ * an activation for reentry detection.
  */
-export function applyS1S2Protocol(
-  tissue: TissueData,
-  time: number,
-  s1StartTime: number,
-  s1Duration: number,
-  s1Amplitude: number,
-  s1Location: { row: number, col: number, width: number, height: number },
-  s2StartTime: number,
-  s2Duration: number,
-  s2Amplitude: number,
-  s2Location: { row: number, col: number, width: number, height: number }
-): TissueData {
-  let updatedTissue = { ...tissue };
-  const { v, h } = tissue;
-  
-  // Apply S1 stimulus, respecting fibrotic regions
-  if (time >= s1StartTime && time < s1StartTime + s1Duration) {
-    // Create a deep copy of voltage array
-    const newV = v.map(row => [...row]);
-    
-    // Apply stimulus only to non-fibrotic cells
-    const endRow = Math.min(s1Location.row + s1Location.height, v.length);
-    const endCol = Math.min(s1Location.col + s1Location.width, v[0].length);
-    
-    for (let i = s1Location.row; i < endRow; i++) {
-      for (let j = s1Location.col; j < endCol; j++) {
-        // Only apply stimulus to non-fibrotic cells (check if h > 0)
-        if (h[i][j] > 0) {
-          newV[i][j] += s1Amplitude;
-          // Ensure voltage stays within bounds [0,1]
-          newV[i][j] = Math.min(1.0, Math.max(0.0, newV[i][j]));
-        }
-      }
-    }
-    
-    updatedTissue = {
-      ...updatedTissue,
-      v: newV
-    };
-  }
-  
-  // Apply S2 stimulus, respecting fibrotic regions
-  if (time >= s2StartTime && time < s2StartTime + s2Duration) {
-    // Create a deep copy of voltage array
-    const newV = updatedTissue.v.map(row => [...row]);
-    
-    // Apply stimulus only to non-fibrotic cells
-    const endRow = Math.min(s2Location.row + s2Location.height, v.length);
-    const endCol = Math.min(s2Location.col + s2Location.width, v[0].length);
-    
-    for (let i = s2Location.row; i < endRow; i++) {
-      for (let j = s2Location.col; j < endCol; j++) {
-        // Only apply stimulus to non-fibrotic cells (check if h > 0)
-        if (h[i][j] > 0) {
-          newV[i][j] += s2Amplitude;
-          // Ensure voltage stays within bounds [0,1]
-          newV[i][j] = Math.min(1.0, Math.max(0.0, newV[i][j]));
-        }
-      }
-    }
-    
-    updatedTissue = {
-      ...updatedTissue,
-      v: newV
-    };
-  }
-  
-  return updatedTissue;
-}
+export const GRADED_RESPONSE_FRACTION = 0.5;
+/** Graded responses are looked for in cells up to this distance (cells) from a stimulus ... */
+export const GRADED_RESPONSE_DISTANCE = 3;
+/** ... and starting up to this many ms after the stimulus ends. */
+export const GRADED_RESPONSE_DELAY = 20;
+/** Reentry must re-excite at least this many cells (a reentrant wave re-excites a region, not a cell). */
+export const MIN_REENTRY_CELLS = 25;
 
 /**
- * Simple pseudo-random number generator with seed
- * Based on a linear congruential generator
+ * Simple pseudo-random number generator with seed (Park-Miller LCG).
  */
 export class SeededRandom {
   private seed: number;
-  
+
   constructor(seed: number = Date.now()) {
-    this.seed = seed % 2147483647;
+    this.seed = Math.floor(seed) % 2147483647;
     if (this.seed <= 0) this.seed += 2147483646;
   }
-  
-  /**
-   * Returns a pseudo-random number between 0 and 1
-   */
+
+  /** Pseudo-random number in (0, 1). */
   next(): number {
     this.seed = (this.seed * 16807) % 2147483647;
     return this.seed / 2147483647;
   }
-  
-  /**
-   * Returns a random integer between min (inclusive) and max (inclusive)
-   */
+
+  /** Random integer between min and max (inclusive). */
   nextInt(min: number, max: number): number {
     return Math.floor(this.next() * (max - min + 1)) + min;
   }
 }
 
+function scatterDiscs(
+  mask: Uint8Array, rows: number, cols: number, density: number, random: SeededRandom,
+  minRadius: number, maxRadius: number, fill: number
+): void {
+  const target = Math.round(density * rows * cols);
+  let count = 0;
+  for (let k = 0; k < 2000 && count < target; k++) {
+    const cr = random.nextInt(0, rows - 1);
+    const cc = random.nextInt(0, cols - 1);
+    const radius = random.nextInt(minRadius, maxRadius);
+    const r2 = radius * radius;
+    for (let i = Math.max(0, cr - radius); i <= Math.min(rows - 1, cr + radius) && count < target; i++) {
+      for (let j = Math.max(0, cc - radius); j <= Math.min(cols - 1, cc + radius) && count < target; j++) {
+        const di = i - cr;
+        const dj = j - cc;
+        const c = i * cols + j;
+        if (di * di + dj * dj <= r2 && !mask[c] && random.next() < fill) {
+          mask[c] = 1;
+          count++;
+        }
+      }
+    }
+  }
+}
+
 /**
- * Apply fibrosis pattern to tissue with a seed for reproducibility
+ * Generate a fibrosis mask (1 = non-conducting). For diffuse, patchy and compact
+ * patterns `density` is the target fibrotic fraction; the actual fraction is
+ * within about 1% of it (diffuse is random per cell). 'circular' is one solid
+ * disc (a scar) and ignores density.
  */
-export function applyFibrosis(
-  tissue: TissueData,
+export function generateFibrosis(
+  rows: number,
+  cols: number,
   pattern: string,
   density: number,
-  seed: number = Date.now()
-): TissueData {
-  const { v, h, time } = tissue;
-  const rows = v.length;
-  const cols = v[0].length;
-  
-  console.log(`Applying ${pattern} fibrosis with density ${density} and seed ${seed}`);
-  
-  // Create random number generator with seed for reproducibility
+  seed: number = Date.now(),
+  scar?: CircleRegion
+): Uint8Array {
+  const mask = new Uint8Array(rows * cols);
   const random = new SeededRandom(seed);
-  
-  // Create deep copies of the arrays
-  const newV = v.map(row => [...row]);
-  const newH = h.map(row => [...row]);
-  
-  // Apply different fibrosis patterns based on the specified pattern
+  const d = Math.max(0, Math.min(1, density));
+
   switch (pattern) {
     case 'diffuse':
-      // Randomly distributed fibrosis
-      for (let i = 0; i < rows; i++) {
-        for (let j = 0; j < cols; j++) {
-          if (random.next() < density) {
-            // Set fibrotic cells to non-conductive
-            newV[i][j] = 0.0;
-            newH[i][j] = 0.0;
-          }
-        }
+      for (let c = 0; c < rows * cols; c++) {
+        if (random.next() < d) mask[c] = 1;
       }
       break;
-      
-    case 'compact':
-      // Compact fibrosis - create a few large fibrotic regions
-      const numRegions = Math.ceil(3 * density);
-      for (let r = 0; r < numRegions; r++) {
-        const centerRow = random.nextInt(0, rows - 1);
-        const centerCol = random.nextInt(0, cols - 1);
-        // Larger regions for compact fibrosis
-        const regionSize = random.nextInt(20, 40);
-        
-        for (let i = 0; i < rows; i++) {
-          for (let j = 0; j < cols; j++) {
-            const distance = Math.sqrt(Math.pow(i - centerRow, 2) + Math.pow(j - centerCol, 2));
-            // Higher probability within region for more solid appearance
-            if (distance <= regionSize && random.next() < 0.9) {
-              // Set fibrotic cells to non-conductive
-              newV[i][j] = 0.0;
-              newH[i][j] = 0.0;
-            }
-          }
-        }
-      }
-      break;
-      
     case 'patchy':
-      // Patchy fibrosis - create multiple small-to-medium patches
-      const numPatches = Math.ceil(30 * density);
-      for (let p = 0; p < numPatches; p++) {
-        const centerRow = random.nextInt(0, rows - 1);
-        const centerCol = random.nextInt(0, cols - 1);
-        // Smaller patches
-        const patchSize = random.nextInt(3, 12);
-        
-        for (let i = 0; i < rows; i++) {
-          for (let j = 0; j < cols; j++) {
-            const distance = Math.sqrt(Math.pow(i - centerRow, 2) + Math.pow(j - centerCol, 2));
-            if (distance <= patchSize && random.next() < 0.7) {
-              // Set fibrotic cells to non-conductive
-              newV[i][j] = 0.0;
-              newH[i][j] = 0.0;
-            }
-          }
-        }
-      }
+      // Many small patches (radius 3-12 cells, 70% filled)
+      scatterDiscs(mask, rows, cols, d, random, 3, 12, 0.7);
       break;
-      
+    case 'compact':
+      // A few large, nearly solid regions (radius 8-20 cells, 90% filled)
+      scatterDiscs(mask, rows, cols, d, random, 8, 20, 0.9);
+      break;
+    case 'circular': {
+      const s = scar ?? defaultScar(rows, cols);
+      markDisc(mask, rows, cols, s.row, s.col, s.radius);
+      break;
+    }
     default:
-      // No fibrosis applied
       break;
   }
-  
+  return mask;
+}
+
+export function defaultScar(rows: number, cols: number): CircleRegion {
+  return { row: Math.floor(rows / 2), col: Math.floor(cols / 2), radius: 12 };
+}
+
+function rectBounds(rect: Rect, rows: number, cols: number) {
   return {
-    v: newV,
-    h: newH,
-    time
+    r0: Math.max(0, Math.round(rect.row)),
+    r1: Math.min(rows - 1, Math.round(rect.row + rect.height) - 1),
+    c0: Math.max(0, Math.round(rect.col)),
+    c1: Math.min(cols - 1, Math.round(rect.col + rect.width) - 1)
+  };
+}
+
+/** Where and when a stimulus was applied (cells near it as a 0/1 mask). */
+export interface AppliedStimulus {
+  mask: Uint8Array;
+  startTime: number;
+  endTime: number;
+}
+
+function medianFirstApd(results: TissueSimulationResults): number {
+  const values: number[] = [];
+  results.apd.forEach((row) => row.forEach((a) => { if (a > 0) values.push(a); }));
+  if (values.length === 0) return 0;
+  values.sort((a, b) => a - b);
+  return values[Math.floor(values.length / 2)];
+}
+
+/**
+ * Reentry: some cell activates more often than the delivered stimuli can explain
+ * (once for S1, once more for the S2 wave). An extra activation can only come
+ * from a wave that travelled around and re-excited tissue it had already passed.
+ * Graded responses (v pushed over 0.5 by the stimulus current in tissue that is
+ * still refractory) are not counted as activations.
+ */
+export function analyzeReentry(
+  results: TissueSimulationResults,
+  expectedActivations: number,
+  duration: number,
+  stimuli: AppliedStimulus[] = []
+): ReentryAnalysis & { locations: { row: number; col: number }[] } {
+  const { rows, cols, beatOffsets, beatActivations, beatApds, nonConducting } = results;
+  const n = rows * cols;
+  const gradedLimit = GRADED_RESPONSE_FRACTION * medianFirstApd(results);
+  let cellCount = 0;
+  let cycles = 0;
+  let firstTime: number | null = null;
+  let lastTime: number | null = null;
+  const candidates: { c: number; t: number }[] = [];
+
+  for (let c = 0; c < n; c++) {
+    if (nonConducting[c]) continue;
+    const acts: number[] = [];
+    for (let k = beatOffsets[c]; k < beatOffsets[c + 1]; k++) {
+      const t = beatActivations[k];
+      const apd = beatApds[k];
+      const graded = apd >= 0 && apd < gradedLimit &&
+        stimuli.some((s) => s.mask[c] === 1 && t >= s.startTime && t <= s.endTime + GRADED_RESPONSE_DELAY);
+      if (!graded) acts.push(t);
+    }
+    const extra = acts.length - expectedActivations;
+    if (extra <= 0) continue;
+    cellCount++;
+    if (extra > cycles) cycles = extra;
+    const tFirstExtra = acts[expectedActivations];
+    const tLast = acts[acts.length - 1];
+    candidates.push({ c, t: tFirstExtra });
+    if (firstTime === null || tFirstExtra < firstTime) firstTime = tFirstExtra;
+    if (lastTime === null || tLast > lastTime) lastTime = tLast;
+  }
+
+  // Markers: earliest extra activations, spread out (at least 6 cells apart)
+  candidates.sort((a, b) => a.t - b.t);
+  const locations: { row: number; col: number }[] = [];
+  for (let k = 0; k < candidates.length && locations.length < 20; k++) {
+    const row = Math.floor(candidates[k].c / cols);
+    const col = candidates[k].c % cols;
+    if (locations.every((p) => Math.abs(p.row - row) + Math.abs(p.col - col) >= 6)) {
+      locations.push({ row, col });
+    }
+  }
+
+  const detected = cellCount >= MIN_REENTRY_CELLS;
+  return {
+    detected,
+    cellCount,
+    firstTime,
+    lastTime,
+    cycles,
+    sustained: detected && lastTime !== null && lastTime >= duration - SUSTAINED_WINDOW,
+    locations: detected ? locations : []
   };
 }
 
 /**
- * Detect reentry in tissue by analyzing activation patterns
+ * What happened to the S2 wave. For each side of the S2 region we take the time
+ * after S2 at which a quarter of the conducting tissue S2_PROBE_DISTANCE cells
+ * outside that side has activated. The fastest side shows that S2 captured. A side
+ * reached more than S2_BLOCK_DELAY ms after the fastest side was not reached
+ * directly (only later, by the wave travelling around), so the S2 wave blocked
+ * there. Unidirectional block = at least one side conducts and at least one side
+ * blocks. Sides with too little conducting tissue (fibrosis, grid edge) are 'n/a'.
  */
-export function detectReentry(results: TissueSimulationResults): {
-  detected: boolean;
-  locations: { row: number, col: number }[]
-} {
-  // Implementation of reentry detection algorithm
-  const { snapshots } = results;
-  const locations: { row: number, col: number }[] = [];
-  
-  // Simple algorithm: look for cells that activate multiple times with a certain pattern
-  if (snapshots.length < 10) {
-    return { detected: false, locations: [] };
-  }
-  
-  const rows = snapshots[0].v.length;
-  const cols = snapshots[0].v[0].length;
-  
-  // Track activation sequences
-  const activationCount = Array(rows).fill(0).map(() => Array(cols).fill(0));
-  
-  // Check for multiple activations in the same region
-  // We'll use a simple threshold-based approach
-  const threshold = 0.7; // Voltage threshold for activation
-  
-  // Analyze middle to later snapshots (skip initial activation)
-  const startIdx = Math.floor(snapshots.length / 3);
-  for (let t = startIdx; t < snapshots.length; t++) {
-    for (let i = 0; i < rows; i++) {
-      for (let j = 0; j < cols; j++) {
-        // Detect rising edge (activation)
-        if (t > 0 && 
-            snapshots[t].v[i][j] >= threshold && 
-            snapshots[t-1].v[i][j] < threshold) {
-          activationCount[i][j]++;
-        }
-      }
-    }
-  }
-  
-  // Identify regions with multiple activations (potential reentry)
-  let hasReentry = false;
-  for (let i = 0; i < rows; i++) {
-    for (let j = 0; j < cols; j++) {
-      if (activationCount[i][j] >= 2) {
-        // Potential reentry site
-        hasReentry = true;
-        
-        // Only collect a subset of points to avoid too many markers
-        if (i % 5 === 0 && j % 5 === 0) {
-          locations.push({ row: i, col: j });
-        }
-      }
-    }
-  }
-  
-  return { 
-    detected: hasReentry, 
-    locations: locations.slice(0, 20) // Limit number of locations
-  };
-}
+export function analyzeS2(
+  results: TissueSimulationResults,
+  s2Location: Rect,
+  s2StartTime: number,
+  s2Enabled: boolean
+): S2Analysis & { blockLocations: { row: number; col: number }[] } {
+  const sides: Record<Side, SideResult> = { left: 'n/a', right: 'n/a', top: 'n/a', bottom: 'n/a' };
+  if (!s2Enabled) return { outcome: 'none', sides, blockLocations: [] };
 
-/**
- * Detect conduction block in tissue
- */
-export function detectConductionBlock(results: TissueSimulationResults): {
-  detected: boolean;
-  locations: { row: number, col: number }[]
-} {
-  const { snapshots, activationTimes } = results;
-  const locations: { row: number, col: number }[] = [];
-  
-  if (!activationTimes || snapshots.length < 5) {
-    return { detected: false, locations: [] };
-  }
-  
-  const rows = activationTimes.length;
-  const cols = activationTimes[0].length;
-  
-  // Look for sharp gradients in activation times (potential block sites)
-  for (let i = 1; i < rows - 1; i++) {
-    for (let j = 1; j < cols - 1; j++) {
-      // Skip non-activated regions (where activationTimes is still the initialized value)
-      if (activationTimes[i][j] <= 0) continue;
-      
-      // Check left-right gradient
-      const horizontalGradient = Math.abs(
-        activationTimes[i][j+1] - activationTimes[i][j-1]
-      );
-      
-      // Check up-down gradient
-      const verticalGradient = Math.abs(
-        activationTimes[i+1][j] - activationTimes[i-1][j]
-      );
-      
-      // If gradient exceeds threshold, mark as potential block site
-      if (horizontalGradient > 20 || verticalGradient > 20) {
-        // Add to block locations (subsample to avoid too many markers)
-        if (i % 3 === 0 && j % 3 === 0) {
-          locations.push({ row: i, col: j });
+  const { rows, cols, beatOffsets, beatActivations, nonConducting } = results;
+  const { r0, r1, c0, c1 } = rectBounds(s2Location, rows, cols);
+  const d = S2_PROBE_DISTANCE;
+
+  const probes: Record<Side, { row: number; col: number }[]> = { left: [], right: [], top: [], bottom: [] };
+  if (c0 - d >= 0) for (let i = r0; i <= r1; i++) probes.left.push({ row: i, col: c0 - d });
+  if (c1 + d < cols) for (let i = r0; i <= r1; i++) probes.right.push({ row: i, col: c1 + d });
+  if (r0 - d >= 0) for (let j = c0; j <= c1; j++) probes.top.push({ row: r0 - d, col: j });
+  if (r1 + d < rows) for (let j = c0; j <= c1; j++) probes.bottom.push({ row: r1 + d, col: j });
+
+  // Delay (ms after S2) until a quarter of each side's conducting probe cells activated
+  const reach: Partial<Record<Side, number>> = {};
+  (Object.keys(probes) as Side[]).forEach((side) => {
+    const delays: number[] = [];
+    let eligible = 0;
+    probes[side].forEach((p) => {
+      const c = p.row * cols + p.col;
+      if (nonConducting[c]) return;
+      eligible++;
+      for (let k = beatOffsets[c]; k < beatOffsets[c + 1]; k++) {
+        if (beatActivations[k] >= s2StartTime) {
+          delays.push(beatActivations[k] - s2StartTime);
+          break;
         }
       }
-    }
-  }
-  
-  return { 
-    detected: locations.length > 0,
-    locations: locations.slice(0, 30) // Limit number of locations
-  };
-}
-
-/**
- * Helper function to yield control back to the browser
- * This prevents the "page unresponsive" warning
- */
-function yieldToBrowser(): Promise<void> {
-  return new Promise(resolve => {
-    // Use setTimeout(0) to yield control to the browser event loop
-    setTimeout(resolve, 0);
+    });
+    if (eligible < Math.max(4, 0.25 * probes[side].length)) return; // mostly fibrotic: no verdict
+    delays.sort((a, b) => a - b);
+    const need = Math.max(1, Math.ceil(0.25 * eligible));
+    reach[side] = delays.length >= need ? delays[need - 1] : Infinity;
   });
+
+  const judged = Object.keys(reach) as Side[];
+  if (judged.length === 0) return { outcome: 'none', sides, blockLocations: [] };
+  const fastest = Math.min(...judged.map((s) => reach[s] as number));
+  if (!(fastest <= S2_CAPTURE_WINDOW)) {
+    judged.forEach((s) => { sides[s] = 'blocked'; });
+    return { outcome: 'no-capture', sides, blockLocations: [] };
+  }
+
+  const blockLocations: { row: number; col: number }[] = [];
+  let blocked = 0;
+  judged.forEach((side) => {
+    if ((reach[side] as number) <= fastest + S2_BLOCK_DELAY) {
+      sides[side] = 'conducted';
+    } else {
+      sides[side] = 'blocked';
+      blocked++;
+      probes[side].forEach((p, idx) => {
+        if (idx % 3 === 0 && !nonConducting[p.row * cols + p.col]) blockLocations.push(p);
+      });
+    }
+  });
+
+  return { outcome: blocked > 0 ? 'unidirectional-block' : 'conducted', sides, blockLocations };
 }
 
 /**
- * Simulate arrhythmia mechanisms
- * Now runs asynchronously to prevent browser from becoming unresponsive
+ * Run the arrhythmia simulation (synchronous; run it in the Web Worker).
  */
-export async function simulateArrhythmia(
-  params: ArrhythmiaSimulationParams & { fibrosisSeed?: number },
+export function simulateArrhythmia(
+  params: ArrhythmiaSimulationParams,
   progressCallback?: (progress: number) => void
-): Promise<ArrhythmiaResults> {
-  console.log("ArrhythmiaModel: starting simulation with params", params);
-  
-  // Warn about long simulations
-  if (params.simulationDuration > 1000 && params.saveInterval < 2) {
-    console.warn("ArrhythmiaModel: Long simulation with small save interval may consume a lot of memory");
+): ArrhythmiaResults {
+  const tissueParams = resolveTissueParams(params);
+  const { rows, cols } = tissueParams;
+  const duration = params.simulationDuration ?? 1500;
+
+  const pattern = params.fibrosisPattern ?? 'none';
+  const nonConducting = generateFibrosis(rows, cols, pattern, params.fibrosisDensity ?? 0, params.fibrosisSeed ?? Date.now(), params.scar);
+
+  const s1Location = params.s1Location ?? { row: 0, col: 0, width: 5, height: rows };
+  const s2Location = params.s2Location ?? { row: 30, col: 60, width: 20, height: 40 };
+  const s2Enabled = (params.s2Amplitude ?? 0) > 0 && (params.s2Duration ?? 0) > 0;
+  const s2StartTime = params.s2StartTime ?? 300;
+
+  const stimuli: StimulusRegion[] = [
+    {
+      startTime: params.s1StartTime ?? 1,
+      duration: params.s1Duration ?? 2,
+      amplitude: params.s1Amplitude ?? 1,
+      cells: rectCells(rows, cols, s1Location.row, s1Location.col, s1Location.width, s1Location.height)
+    }
+  ];
+  if (s2Enabled) {
+    stimuli.push({
+      startTime: s2StartTime,
+      duration: params.s2Duration,
+      amplitude: params.s2Amplitude,
+      cells: rectCells(rows, cols, s2Location.row, s2Location.col, s2Location.width, s2Location.height)
+    });
   }
-  
-  // Optimize parameters for performance
-  // For longer simulations, use a minimum step size to prevent excessive computation
-  const optimizedParams = {
-    ...params,
-    dt: Math.max(params.dt, params.simulationDuration > 1000 ? 0.05 : 0.01)
-  };
-  
-  // Initialize tissue
-  let tissue = initializeTissue(optimizedParams);
-  
-  // Apply fibrosis if needed
-  let fibroticCells: boolean[][] | null = null;
-  if (params.fibrosisDensity > 0) {
-    // Apply fibrosis
-    tissue = applyFibrosis(
-      tissue, 
-      params.fibrosisPattern, 
-      params.fibrosisDensity,
-      params.fibrosisSeed
-    );
-    
-    // Create a mask of fibrotic cells for maintaining them during simulation
-    const rows = tissue.v.length;
-    const cols = tissue.v[0].length;
-    fibroticCells = Array(rows).fill(false).map(() => Array(cols).fill(false));
-    
-    // Mark cells that are fibrotic (h = 0)
-    for (let i = 0; i < rows; i++) {
-      for (let j = 0; j < cols; j++) {
-        if (tissue.h[i][j] === 0) {
-          fibroticCells[i][j] = true;
-        }
+
+  const results = runTissue(
+    {
+      params: tissueParams,
+      duration,
+      stimuli,
+      nonConducting,
+      tauCloseGradient: params.repolarizationGradient ?? null,
+      saveInterval: params.saveInterval ?? DEFAULT_SAVE_INTERVAL
+    },
+    progressCallback
+  );
+
+  const applied: AppliedStimulus[] = stimuli.map((st) => {
+    // The stimulated cells plus a margin (graded responses spread a few cells electrotonically)
+    const mask = new Uint8Array(rows * cols);
+    const g = GRADED_RESPONSE_DISTANCE;
+    st.cells.forEach((c) => {
+      const i = Math.floor(c / cols);
+      const j = c % cols;
+      for (let a = Math.max(0, i - g); a <= Math.min(rows - 1, i + g); a++) {
+        for (let b = Math.max(0, j - g); b <= Math.min(cols - 1, j + g); b++) mask[a * cols + b] = 1;
       }
-    }
-    
-    console.log(`ArrhythmiaModel: Created fibrosis mask with pattern ${params.fibrosisPattern}`);
-  }
-  
-  // Prepare data structures for results
-  const snapshots: TissueData[] = [];
-  const rows = optimizedParams.rows;
-  const cols = optimizedParams.cols;
-  
-  // For tracking activation times and APD
-  const activationTimes: number[][] = Array(rows).fill(0).map(() => Array(cols).fill(-1));
-  const apd: number[][] = Array(rows).fill(0).map(() => Array(cols).fill(0));
-  
-  // Track if cells are in active state for APD calculation
-  const isActive: boolean[][] = Array(rows).fill(0).map(() => Array(cols).fill(false));
-  
-  // Activation threshold
-  const activationThreshold = 0.5;
-  
-  // Time steps
-  const numSteps = Math.floor(optimizedParams.simulationDuration / optimizedParams.dt);
-  const saveInterval = Math.floor(optimizedParams.saveInterval / optimizedParams.dt);
-  
-  console.log(`ArrhythmiaModel: running simulation for ${numSteps} steps, saving every ${saveInterval} steps`);
-  console.log(`ArrhythmiaModel: estimated frames: ${Math.floor(numSteps / saveInterval) + 1}`);
-  
-  // Always save the initial state
-  snapshots.push({...tissue});
-  
-  // Optimize for large simulations by dynamically adjusting the progress callback frequency
-  // Update progress more frequently (every 1% of steps) for smoother progress bar
-  const progressUpdateFrequency = Math.max(1, Math.floor(numSteps / 100));
-  
-  // Batch size for yielding control to browser (process this many steps before yielding)
-  // Smaller batches = more responsive UI but slightly slower simulation
-  // Larger batches = faster simulation but less responsive UI
-  // For long simulations, use larger batches; for short ones, use smaller batches
-  const batchSize = optimizedParams.simulationDuration > 1000 
-    ? Math.max(10, Math.min(100, Math.floor(numSteps / 200)))
-    : Math.max(5, Math.min(50, Math.floor(numSteps / 300)));
-  
-  // Simulate asynchronously, yielding control periodically
-  for (let step = 0; step < numSteps; step++) {
-    // Current time
-    const currentTime = step * optimizedParams.dt;
-    
-    // Apply S1-S2 protocol stimulus
-    tissue = applyS1S2Protocol(
-      tissue,
-      currentTime,
-      optimizedParams.s1StartTime,
-      optimizedParams.s1Duration,
-      optimizedParams.s1Amplitude,
-      optimizedParams.s1Location,
-      optimizedParams.s2StartTime,
-      optimizedParams.s2Duration,
-      optimizedParams.s2Amplitude,
-      optimizedParams.s2Location
-    );
-    
-    // Take a simulation step
-    tissue = stepTissue(tissue, optimizedParams);
-    
-    // Re-enforce fibrotic cells after each step if needed
-    if (fibroticCells) {
-      const newV = tissue.v.map(row => [...row]);
-      const newH = tissue.h.map(row => [...row]);
-      
-      for (let i = 0; i < rows; i++) {
-        for (let j = 0; j < cols; j++) {
-          if (fibroticCells[i][j]) {
-            // Reset fibrotic cells to non-conductive state
-            newV[i][j] = 0.0;
-            newH[i][j] = 0.0;
-          }
-        }
-      }
-      
-      tissue = {
-        ...tissue,
-        v: newV,
-        h: newH
-      };
-    }
-    
-    // For performance, only calculate activation times every few steps for long simulations
-    const shouldCalculateActivation = 
-      optimizedParams.simulationDuration <= 500 || step % Math.max(1, Math.floor(saveInterval / 2)) === 0;
-    
-    if (shouldCalculateActivation) {
-      // Calculate activation times and APD
-      for (let i = 0; i < rows; i++) {
-        for (let j = 0; j < cols; j++) {
-          // Skip fibrotic cells
-          if (fibroticCells && fibroticCells[i][j]) continue;
-          
-          // Track activation times (first crossing of threshold)
-          if (tissue.v[i][j] > activationThreshold && !isActive[i][j]) {
-            if (activationTimes[i][j] === -1) {
-              activationTimes[i][j] = currentTime;
-            }
-            isActive[i][j] = true;
-          }
-          
-          // Track repolarization (for APD calculation)
-          if (tissue.v[i][j] < activationThreshold && isActive[i][j]) {
-            // Cell has repolarized, calculate APD
-            if (activationTimes[i][j] !== -1) {
-              apd[i][j] = currentTime - activationTimes[i][j];
-            }
-            isActive[i][j] = false;
-          }
-        }
-      }
-    }
-    
-    // Save snapshots at specified intervals
-    if (step % saveInterval === 0 || step === numSteps - 1) {
-      // Create a deep copy to prevent reference issues
-      const snapshotCopy = {
-        v: tissue.v.map(row => [...row]),
-        h: tissue.h.map(row => [...row]),
-        time: tissue.time
-      };
-      snapshots.push(snapshotCopy);
-      
-      // For very long simulations, report intermediate progress more frequently
-      if (optimizedParams.simulationDuration > 1000 && progressCallback && snapshots.length % 10 === 0) {
-        console.log(`ArrhythmiaModel: captured ${snapshots.length} snapshots so far`);
-      }
-    }
-    
-    // Report progress more frequently for better UX
-    if (progressCallback && step % progressUpdateFrequency === 0) {
-      progressCallback((step / numSteps) * 100);
-    }
-    
-    // Yield control to browser every batchSize steps to prevent "unresponsive" warning
-    if (step > 0 && step % batchSize === 0) {
-      await yieldToBrowser();
-      
-      // Also update progress when yielding to keep UI responsive
-      if (progressCallback) {
-        progressCallback((step / numSteps) * 100);
-      }
-    }
-  }
-  
-  console.log(`ArrhythmiaModel: simulation complete, captured ${snapshots.length} snapshots`);
-  
-  // Create simulation results
-  const results: TissueSimulationResults = {
-    snapshots,
-    activationTimes,
-    apd
-  };
-  
-  // Detect arrhythmia patterns
-  const reentry = detectReentry(results);
-  const block = detectConductionBlock(results);
-  
-  // Return arrhythmia-specific results
-  const arrhythmiaResults: ArrhythmiaResults = {
+    });
+    return { mask, startTime: st.startTime, endTime: st.startTime + st.duration };
+  });
+  const expectedActivations = s2Enabled ? 2 : 1;
+  const reentry = analyzeReentry(results, expectedActivations, duration, applied);
+  const s2 = analyzeS2(results, s2Location, s2StartTime, s2Enabled);
+
+  return {
     ...results,
     reentryDetected: reentry.detected,
     reentryLocations: reentry.locations,
-    blockDetected: block.detected,
-    blockLocations: block.locations
+    blockDetected: s2.outcome === 'unidirectional-block',
+    blockLocations: s2.blockLocations,
+    reentry: {
+      detected: reentry.detected,
+      cellCount: reentry.cellCount,
+      firstTime: reentry.firstTime,
+      lastTime: reentry.lastTime,
+      cycles: reentry.cycles,
+      sustained: reentry.sustained
+    },
+    s2: { outcome: s2.outcome, sides: s2.sides },
+    fibroticFraction: maskFraction(nonConducting),
+    expectedActivations
   };
-  
-  console.log("ArrhythmiaModel: returning results", {
-    snapshotCount: arrhythmiaResults.snapshots.length,
-    reentryDetected: arrhythmiaResults.reentryDetected,
-    blockDetected: arrhythmiaResults.blockDetected,
-    simulationDuration: params.simulationDuration,
-    timeSpan: arrhythmiaResults.snapshots[arrhythmiaResults.snapshots.length - 1].time - 
-              arrhythmiaResults.snapshots[0].time
-  });
-  
-  return arrhythmiaResults;
-} 
+}
+
+/** Worker / fallback entry point. */
+export const runArrhythmiaRequest = simulateArrhythmia;

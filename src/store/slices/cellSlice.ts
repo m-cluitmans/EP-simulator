@@ -10,7 +10,7 @@ interface CellState {
   showComparison: boolean;
 }
 
-// Define presets for different cell types or conditions
+// Preset names (keys of MS_CELL_PRESETS)
 export const CELL_PRESETS = {
   NORMAL: 'Normal Cell',
   SLOW_CONDUCTION: 'Slow Conduction',
@@ -35,96 +35,44 @@ export const cellSlice = createSlice({
     updateParameters: (state, action: PayloadAction<Partial<MsParams>>) => {
       state.params = { ...state.params, ...action.payload };
     },
-    
+
     setResults: (state, action: PayloadAction<MsResults>) => {
       state.results = action.payload;
     },
-    
+
     setSimulationStatus: (state, action: PayloadAction<boolean>) => {
       state.simulationInProgress = action.payload;
     },
-    
+
     applyPreset: (state, action: PayloadAction<string>) => {
       state.selectedPreset = action.payload;
-      
-      // Apply different parameter sets based on the selected preset
-      switch (action.payload) {
-        case CELL_PRESETS.NORMAL:
-          state.params = { ...DEFAULT_MS_PARAMS };
-          break;
-          
-        case CELL_PRESETS.SLOW_CONDUCTION:
-          state.params = { 
-            ...DEFAULT_MS_PARAMS, 
-            tau_in: 0.5,     // Slower depolarization
-            tau_out: 6.0,
-            tau_open: 120.0,
-            tau_close: 80.0,
-            v_gate: 0.13
-          };
-          break;
-          
-        case CELL_PRESETS.LONG_APD:
-          state.params = { 
-            ...DEFAULT_MS_PARAMS, 
-            tau_in: 0.3,
-            tau_out: 12.0,    // Slower repolarization = longer APD
-            tau_open: 120.0,
-            tau_close: 150.0, // Slower h inactivation = longer plateau
-            v_gate: 0.13
-          };
-          break;
-          
-        case CELL_PRESETS.SHORT_APD:
-          state.params = { 
-            ...DEFAULT_MS_PARAMS, 
-            tau_in: 0.3,
-            tau_out: 3.0,     // Faster repolarization = shorter APD
-            tau_open: 120.0,
-            tau_close: 30.0,  // Faster h inactivation = shorter plateau
-            v_gate: 0.13
-          };
-          break;
-          
-        case CELL_PRESETS.REDUCED_EXCITABILITY:
-          state.params = { 
-            ...DEFAULT_MS_PARAMS, 
-            tau_in: 0.3,
-            tau_out: 6.0,
-            tau_open: 180.0,  // Slower recovery
-            tau_close: 80.0,
-            v_gate: 0.15      // Higher threshold
-          };
-          break;
-          
-        default:
-          state.params = { ...DEFAULT_MS_PARAMS };
-      }
+      const preset = MS_CELL_PRESETS[action.payload] ?? MS_CELL_PRESETS[CELL_PRESETS.NORMAL];
+      state.params = { ...preset, dt: state.params.dt };
     },
-    
+
     toggleComparison: (state) => {
       state.showComparison = !state.showComparison;
-      
-      // If enabling comparison, store the current results as comparison
+
+      // When enabling comparison, keep the current results as the comparison trace
       if (state.showComparison && state.results && !state.comparisonResults) {
         state.comparisonResults = state.results;
       }
     },
-    
+
     clearComparison: (state) => {
       state.comparisonResults = null;
       state.showComparison = false;
     },
-    
+
     setComparisonResults: (state, action: PayloadAction<MsResults>) => {
       state.comparisonResults = action.payload;
     }
   }
 });
 
-export const { 
-  updateParameters, 
-  setResults, 
+export const {
+  updateParameters,
+  setResults,
   setSimulationStatus,
   applyPreset,
   toggleComparison,
@@ -132,4 +80,4 @@ export const {
   setComparisonResults
 } = cellSlice.actions;
 
-export default cellSlice.reducer; 
+export default cellSlice.reducer;

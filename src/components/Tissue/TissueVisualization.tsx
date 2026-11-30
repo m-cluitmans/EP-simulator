@@ -436,7 +436,7 @@ const TissueVisualization: React.FC<TissueVisualizationProps> = ({
     if (!currentData && !results) return;
     
     // Get the appropriate data for the current visualization mode
-    let dataToVisualize: number[][] = [];
+    let dataToVisualize: ArrayLike<number>[] = [];
     let colorScale = colorScales.voltage; // Default to voltage color scale
     
     switch (visualizationMode) {
@@ -475,7 +475,7 @@ const TissueVisualization: React.FC<TissueVisualizationProps> = ({
     if (!dataToVisualize || !dataToVisualize.length) return;
     
     // Ensure all rows have data
-    const validRows = dataToVisualize.filter(row => Array.isArray(row) && row.length > 0);
+    const validRows = dataToVisualize.filter(row => row && row.length > 0);
     if (validRows.length === 0) return;
     
     // Get dimensions
@@ -487,7 +487,7 @@ const TissueVisualization: React.FC<TissueVisualizationProps> = ({
     canvas.height = rows * cellSize;
     
     // Special handling for activation times - filter out negative values (unactivated cells)
-    let filteredData = validRows.map(row => [...row]);
+    let filteredData = validRows.map(row => Array.from(row));
     if (visualizationMode === VisualizationMode.ACTIVATION_TIMES) {
       // Find the maximum activation time for proper coloring
       const validTimes = filteredData.flat().filter(val => val >= 0);

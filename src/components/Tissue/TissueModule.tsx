@@ -2,13 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { 
   TissueParams, 
-  TissueData,
   TissueSimulationResults,
-  initializeTissue,
-  stepTissue,
-  simulateTissue,
-  planarWaveStimulus,
-  s1s2StimulusProtocol
+  TissueSimulationRequest,
+  runTissueRequest
 } from '../../models/TissueModel';
 import { RootState } from '../../store';
 import {
@@ -18,9 +14,9 @@ import {
   setTissueSimulationStatus,
   setCurrentTimeIndex,
   setVisualizationMode,
-  toggleDiffusionGradient,
+  toggleRepolarizationGradient,
   toggleConductionObstacle,
-  setObstacleCoordinates,
+  setObstacle,
   resetTissueState,
   VisualizationMode
 } from '../../store/slices/tissueSlice';
@@ -45,10 +41,11 @@ const TissueModule: React.FC = () => {
     simulationInProgress,
     currentTimeIndex,
     visualizationMode,
-    diffusionGradient,
+    repolarizationGradient: gradientSettings,
     conductionObstacle,
-    obstacleCoordinates
+    obstacle
   } = useSelector((state: RootState) => state.tissue);
+  const diffusionGradient = gradientSettings.enabled;
   
   // State for selected cell
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
@@ -166,51 +163,7 @@ const TissueModule: React.FC = () => {
     cancelSimulation,
     estimatedTimeRemaining
   } = useSimulation<Record<string, unknown>, TissueSimulationResults>(
-    (simulationParams) => {
-      // Extract parameters with fallbacks - using improved values optimized for tissue
-      const tissueParams: TissueParams = {
-        rows: simulationParams.rows as number || 50,
-        cols: simulationParams.cols as number || 50,
-        diffusionCoefficient: simulationParams.diffusionCoefficient as number || 1.0,
-        deltax: simulationParams.deltax as number || 1.0,
-        tau_in: simulationParams.tau_in as number || 0.3,      // Fast depolarization
-        tau_out: simulationParams.tau_out as number || 6.0,     // Moderate repolarization
-        tau_open: simulationParams.tau_open as number || 120.0,  // Slow recovery
-        tau_close: simulationParams.tau_close as number || 80.0,  // Moderate gate closing
-        v_gate: simulationParams.v_gate as number || 0.13,     // Standard threshold
-        dt: simulationParams.dt as number || 0.05              // Time step, increased for tissue
-      };
-      
-      // Run the simulation
-      return simulateTissue(
-        tissueParams,
-        simulationParams.duration as number || 50,
-        simulationParams.stimulusType === 'planar' ? 
-          (tissue, time) => planarWaveStimulus(
-            tissue, 
-            time, 
-            simulationParams.stimulusStartTime as number || 1.0,
-            simulationParams.stimulusDuration as number || 1.0,
-            simulationParams.stimulusWidth as number || 5
-          ) :
-          simulationParams.stimulusType === 's1s2' ?
-            (tissue, time) => s1s2StimulusProtocol(
-              tissue,
-              time,
-              simulationParams.s1StartTime as number || 1.0,
-              simulationParams.s1Duration as number || 1.0,
-              simulationParams.s2StartTime as number || 150.0,
-              simulationParams.s2Duration as number || 1.0
-            ) :
-            (tissue) => tissue,
-        2.0,
-        simulationParams.hasObstacle as boolean || false,
-        simulationParams.obstacleCenter as {row: number, col: number} || {row: 0, col: 0},
-        simulationParams.obstacleRadius as number || 10,
-        simulationParams.hasRepolarizationGradient as boolean || false,
-        simulationParams.tauCloseValues as {left: number, right: number} || {left: 80, right: 80}
-      );
-    },
+    (simulationParams) => runTissueRequest(simulationParams as TissueSimulationRequest),
     SimulationType.TISSUE // Specify this is a tissue simulation
   );
   
@@ -294,12 +247,8 @@ const TissueModule: React.FC = () => {
       
       // Obstacle configuration
       hasObstacle: conductionObstacle,
-      obstacleCenter: obstacleCoordinates ? 
-        { row: obstacleCoordinates.row, col: obstacleCoordinates.col } :
-        obstacleCenter,
-      obstacleRadius: obstacleCoordinates ? 
-        Math.min(obstacleCoordinates.width, obstacleCoordinates.height) / 2 : 
-        10,
+      obstacleCenter: obstacle ? { row: obstacle.row, col: obstacle.col } : obstacleCenter,
+      obstacleRadius: obstacle ? obstacle.radius : 10,
       
       // Repolarization gradient
       hasRepolarizationGradient: diffusionGradient,
@@ -407,20 +356,15 @@ const TissueModule: React.FC = () => {
   
   // Toggle features
   const handleToggleDiffusionGradient = () => {
-    dispatch(toggleDiffusionGradient());
+    dispatch(toggleRepolarizationGradient());
   };
   
   const handleToggleConductionObstacle = () => {
     dispatch(toggleConductionObstacle());
   };
   
-  const handleUpdateObstacle = (coords: { 
-    row: number; 
-    col: number; 
-    width: number; 
-    height: number 
-  }) => {
-    dispatch(setObstacleCoordinates(coords));
+  const handleUpdateObstacle = (update: { row?: number; col?: number; radius?: number }) => {
+    dispatch(setObstacle(update));
   };
   
   // Fix the repolarization gradient control value change handlers
@@ -826,19 +770,15 @@ const TissueModule: React.FC = () => {
                     </p>
                     <div>
                       <label className="block text-sm text-gray-700 mb-1">
-                        Obstacle Radius: {obstacleCoordinates.width}
+                        Obstacle Radius: {obstacle.radius}
                       </label>
                       <input
                         type="range"
                         min="5"
                         max="30"
                         step="1"
-                        value={obstacleCoordinates.width}
-                        onChange={(e) => handleUpdateObstacle({
-                          ...obstacleCoordinates,
-                          width: parseInt(e.target.value),
-                          height: parseInt(e.target.value)
-                        })}
+                        value={obstacle.radius}
+                        onChange={(e) => handleUpdateObstacle({ radius: parseInt(e.target.value) })}
                         className="w-full"
                       />
                     </div>

@@ -1,45 +1,46 @@
 /**
- * Mitchell Schaeffer Model
- * 
- * A phenomenological model for cardiac cell excitation with parameters that 
- * have physiological interpretation, producing realistic action potentials.
- * 
- * dv/dt = (J_in + J_out + J_stim)
- * where:
- *   J_in = (h*v^2*(1-v))/tau_in (fast inward current)
- *   J_out = -v/tau_out (slow outward current)
- * 
- * dh/dt = (1-h)/tau_open if v < v_gate, otherwise -h/tau_close
- * 
- * where:
- * - v: membrane voltage (0 to 1)
- * - h: inactivation gate variable (0 to 1)
- * - tau_in: depolarization time constant
- * - tau_out: repolarization time constant
- * - tau_open: recovery time constant
- * - tau_close: inactivation time constant
- * - v_gate: threshold voltage for gate dynamics (typically 0.13)
+ * Mitchell-Schaeffer model (Mitchell & Schaeffer, Bull Math Biol 2003)
+ *
+ * A two-variable phenomenological model of the cardiac action potential with
+ * a normalized voltage v (0 = rest, 1 = fully depolarized). Time is in ms.
+ *
+ *   dv/dt = h v^2 (1 - v) / tau_in  -  v / tau_out  +  I_stim
+ *   dh/dt = (1 - h) / tau_open   if v < v_gate   (gate recovers)
+ *         = -h / tau_close       if v >= v_gate  (gate closes)
+ *
+ * - tau_in:    inward current time constant; sets upstroke speed and excitability
+ * - tau_out:   outward current time constant
+ * - tau_open:  gate recovery time constant; sets how fast the cell becomes excitable again
+ * - tau_close: gate closing time constant; the main APD knob
+ * - v_gate:    gate switching voltage (not an excitation threshold)
+ *
+ * APD is approximately tau_close * ln(tau_out / (4 tau_in)), so tau_close sets
+ * APD linearly and tau_out only logarithmically.
+ *
+ * tau_close defaults to 80 ms (the paper uses 150 ms). The shorter APD keeps
+ * the reentry wavelength small enough to fit on the 100 x 100 tissue grid.
  */
 
+import { Beat, detectBeats } from './measurements';
+
 export interface MsParams {
-  tau_in: number;     // Depolarization time constant
-  tau_out: number;    // Repolarization time constant
-  tau_open: number;   // Recovery time constant
-  tau_close: number;  // Inactivation time constant
-  v_gate: number;     // Threshold voltage for gate dynamics
-  dt: number;         // Time step
+  tau_in: number;     // ms, inward current (excitability, upstroke)
+  tau_out: number;    // ms, outward current
+  tau_open: number;   // ms, gate recovery
+  tau_close: number;  // ms, gate closing (APD)
+  v_gate: number;     // gate switching voltage (normalized)
+  dt: number;         // ms, time step
 }
+
+/** The five model parameters without the time step. */
+export type MsCellParams = Omit<MsParams, 'dt'>;
 
 export interface MsResults {
   time: number[];
-  v: number[];    // Voltage variable
-  h: number[];    // Inactivation gate variable
+  v: number[];    // Normalized voltage
+  h: number[];    // Gate variable
 }
 
-/**
- * Default parameters for the Mitchell Schaeffer model that produce
- * physiologically reasonable action potentials
- */
 export const DEFAULT_MS_PARAMS: MsParams = {
   tau_in: 0.3,
   tau_out: 6.0,
@@ -50,77 +51,46 @@ export const DEFAULT_MS_PARAMS: MsParams = {
 };
 
 /**
- * Simulate the Mitchell Schaeffer model over a given time span
- * 
- * @param params Model parameters
- * @param timeSpan Total simulation time
- * @param initialV Initial voltage value
- * @param initialH Initial inactivation gate value
- * @returns Results containing time, voltage, and inactivation gate arrays
+ * Simulate a single cell with forward Euler. The stimulus is a current added to
+ * dv/dt inside the step.
  */
 export function simulateMitchellSchaeffer(
   params: MsParams = DEFAULT_MS_PARAMS,
   timeSpan: number = 100,
   initialV: number = 0.0,
   initialH: number = 1.0,
-  stimulus: (t: number) => number = () => 0 // Optional stimulus function
+  stimulus: (t: number) => number = () => 0
 ): MsResults {
   const { tau_in, tau_out, tau_open, tau_close, v_gate, dt } = params;
-  
-  // Initial conditions
+  const nSteps = Math.ceil(timeSpan / dt - 1e-9);
+
   let v = initialV;
   let h = initialH;
-  
-  const results: MsResults = { time: [], v: [], h: [] };
-  
-  // Time integration using forward Euler method
-  for (let t = 0; t < timeSpan; t += dt) {
-    // Record current state
-    results.time.push(t);
-    results.v.push(v);
-    results.h.push(h);
-    
-    // External stimulus at this time point
-    const I_stim = stimulus(t);
-    
-    // Model equations
-    const J_in = (h * v * v * (1 - v)) / tau_in;
-    const J_out = -v / tau_out;
-    
-    // Compute voltage derivative
-    const dv = J_in + J_out + I_stim;
-    
-    // Compute gate variable derivative based on voltage threshold
-    let dh;
-    if (v < v_gate) {
-      dh = (1 - h) / tau_open;
-    } else {
-      dh = -h / tau_close;
-    }
-    
-    // Update state using forward Euler method
-    v += dt * dv;
-    h += dt * dh;
-    
-    // Ensure v stays within [0,1]
-    v = Math.max(0, Math.min(1, v));
-    
-    // Ensure h stays within [0,1]
-    h = Math.max(0, Math.min(1, h));
+  const results: MsResults = { time: new Array(nSteps), v: new Array(nSteps), h: new Array(nSteps) };
+
+  for (let k = 0; k < nSteps; k++) {
+    const t = k * dt;
+    results.time[k] = t;
+    results.v[k] = v;
+    results.h[k] = h;
+
+    const dv = (h * v * v * (1 - v)) / tau_in - v / tau_out + stimulus(t);
+    const dh = v < v_gate ? (1 - h) / tau_open : -h / tau_close;
+
+    v = Math.max(0, Math.min(1, v + dt * dv));
+    h = Math.max(0, Math.min(1, h + dt * dh));
   }
-  
+
   return results;
 }
 
+/** Rectangular current pulse. */
+export function pulse(start: number, duration: number, amplitude: number): (t: number) => number {
+  return (t: number) => (t >= start && t < start + duration ? amplitude : 0);
+}
+
 /**
- * Apply a stimulus pulse to the model
- * 
- * @param baseParams Base parameters
- * @param stimulusAmplitude Amplitude of the stimulus
- * @param stimulusDuration Duration of the stimulus in time units
- * @param stimulusStart When to start the stimulus
- * @param timeSpan Total simulation time
- * @returns Results with the applied stimulus
+ * Apply a single stimulus pulse to a resting cell.
  */
 export function applyStimulus(
   baseParams: MsParams = DEFAULT_MS_PARAMS,
@@ -129,19 +99,11 @@ export function applyStimulus(
   stimulusStart: number = 5.0,
   timeSpan: number = 100
 ): MsResults {
-  // Create stimulus function that applies the specified pulse
-  const stimulusFn = (t: number): number => {
-    if (t >= stimulusStart && t < stimulusStart + stimulusDuration) {
-      return stimulusAmplitude;
-    }
-    return 0;
-  };
-  
-  return simulateMitchellSchaeffer(baseParams, timeSpan, 0, 1, stimulusFn);
+  return simulateMitchellSchaeffer(baseParams, timeSpan, 0, 1, pulse(stimulusStart, stimulusDuration, stimulusAmplitude));
 }
 
 /**
- * S1-S2 stimulus protocol parameters
+ * S1-S2 stimulus protocol parameters (times in ms).
  */
 export interface S1S2StimulusParams {
   s1Amplitude: number;
@@ -153,9 +115,6 @@ export interface S1S2StimulusParams {
   s2StartTime: number;
 }
 
-/**
- * Default S1-S2 stimulus parameters
- */
 export const DEFAULT_S1S2_PARAMS: S1S2StimulusParams = {
   s1Amplitude: 1.0,
   s1Duration: 1.0,
@@ -167,125 +126,88 @@ export const DEFAULT_S1S2_PARAMS: S1S2StimulusParams = {
 };
 
 /**
- * Apply an S1-S2 stimulus protocol to the cell model
- * 
- * S1-S2 protocol is used to study refractory properties and vulnerability to reentry.
- * S1 is the conditioning stimulus that initiates an action potential.
- * S2 is a premature stimulus applied at various coupling intervals to probe recovery.
- * 
- * @param baseParams Base model parameters
- * @param s1s2Params S1-S2 stimulus parameters
- * @param timeSpan Total simulation time
- * @returns Results with the applied S1-S2 protocol
+ * Apply an S1 (and optionally S2) stimulus to a resting cell.
  */
 export function applyS1S2Stimulus(
   baseParams: MsParams = DEFAULT_MS_PARAMS,
   s1s2Params: S1S2StimulusParams = DEFAULT_S1S2_PARAMS,
   timeSpan: number = 500
 ): MsResults {
-  const {
-    s1Amplitude,
-    s1Duration,
-    s1StartTime,
-    s2Enabled,
-    s2Amplitude,
-    s2Duration,
-    s2StartTime
-  } = s1s2Params;
-  
-  // Create stimulus function that applies S1 and optionally S2
-  const stimulusFn = (t: number): number => {
-    // S1 stimulus
-    if (t >= s1StartTime && t < s1StartTime + s1Duration) {
-      return s1Amplitude;
-    }
-    // S2 stimulus (only if enabled)
-    if (s2Enabled && t >= s2StartTime && t < s2StartTime + s2Duration) {
-      return s2Amplitude;
-    }
-    return 0;
-  };
-  
-  return simulateMitchellSchaeffer(baseParams, timeSpan, 0, 1, stimulusFn);
+  const s1 = pulse(s1s2Params.s1StartTime, s1s2Params.s1Duration, s1s2Params.s1Amplitude);
+  const s2 = s1s2Params.s2Enabled
+    ? pulse(s1s2Params.s2StartTime, s1s2Params.s2Duration, s1s2Params.s2Amplitude)
+    : () => 0;
+  return simulateMitchellSchaeffer(baseParams, timeSpan, 0, 1, (t) => s1(t) + s2(t));
 }
 
 /**
- * Calculate the Action Potential Duration (APD) from simulation results.
- * APD is defined as the time between activation (crossing a threshold during depolarization)
- * and repolarization (crossing the same threshold during recovery).
- * 
- * @param results Simulation results
- * @param threshold Voltage threshold for APD calculation (typically 0.1)
- * @returns APD value or -1 if cannot be calculated
+ * All beats in a cell trace: activation (v up through 0.5) and APD (to v down through 0.1).
  */
-export function calculateAPD(results: MsResults, threshold: number = 0.1): number {
-  const { time, v } = results;
-  
-  // Find activation time (first crossing of threshold)
-  let activationIndex = -1;
-  for (let i = 1; i < v.length; i++) {
-    if (v[i-1] < threshold && v[i] >= threshold) {
-      activationIndex = i;
-      break;
-    }
-  }
-  
-  if (activationIndex === -1) return -1;
-  
-  // Find repolarization time (crossing threshold after peak)
-  // First, find the peak
-  let peakIndex = activationIndex;
-  for (let i = activationIndex; i < v.length; i++) {
-    if (v[i] > v[peakIndex]) {
-      peakIndex = i;
-    } else if (v[i] < v[peakIndex] * 0.9) {
-      // We're clearly past the peak if voltage drops below 90% of peak
-      break;
-    }
-  }
-  
-  // Now find repolarization time
-  let repolarizationIndex = -1;
-  for (let i = peakIndex; i < v.length - 1; i++) {
-    if (v[i] > threshold && v[i+1] <= threshold) {
-      repolarizationIndex = i + 1;
-      break;
-    }
-  }
-  
-  if (repolarizationIndex === -1) return -1;
-  
-  // Calculate APD
-  return time[repolarizationIndex] - time[activationIndex];
+export function calculateBeats(results: MsResults): Beat[] {
+  return detectBeats(results.v, results.time);
 }
 
 /**
- * Calculate the maximum upstroke velocity (dV/dt max) during depolarization
- * 
- * @param results Simulation results
- * @returns Maximum upstroke velocity
+ * APD (ms) of the first beat: from v crossing 0.5 upwards to v crossing 0.1
+ * downwards. Returns -1 if there is no complete beat.
+ */
+export function calculateAPD(results: MsResults): number {
+  const beats = calculateBeats(results);
+  if (beats.length === 0 || beats[0].apd === null) return -1;
+  return beats[0].apd;
+}
+
+/**
+ * Maximum upstroke velocity (dv/dt max, normalized voltage per ms).
  */
 export function calculateMaxUpstrokeVelocity(results: MsResults): number {
   const { v, time } = results;
   let maxUpstroke = 0;
-  
   for (let i = 1; i < v.length; i++) {
-    const dvdt = (v[i] - v[i-1]) / (time[i] - time[i-1]);
-    if (dvdt > maxUpstroke) {
-      maxUpstroke = dvdt;
-    }
+    const dvdt = (v[i] - v[i - 1]) / (time[i] - time[i - 1]);
+    if (dvdt > maxUpstroke) maxUpstroke = dvdt;
   }
-  
   return maxUpstroke;
 }
 
 /**
- * Presets for different cell types or conditions
+ * Smallest stimulus amplitude (1 ms pulse unless given) that produces an action
+ * potential (v reaching 0.5) in a resting cell. Bisection to 0.001.
  */
-export const MS_CELL_PRESETS: Record<string, Partial<MsParams>> = {
-  "Normal Cell": DEFAULT_MS_PARAMS,
+export function findMinimumStimulus(params: MsCellParams, duration: number = 1.0, dt: number = 0.01): number {
+  let lo = 0;
+  let hi = 2;
+  const p: MsParams = { ...params, dt };
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) / 2;
+    const r = applyStimulus(p, mid, duration, 5, 60);
+    const beats = detectBeats(r.v, r.time);
+    if (beats.length > 0) hi = mid; else lo = mid;
+  }
+  return hi;
+}
+
+/**
+ * Cell presets. The name of each preset matches its measured effect
+ * (see the tests in src/models/__tests__).
+ *
+ * - Slow Conduction and Reduced Excitability both reduce the inward current
+ *   (larger tau_in): slower upstroke, higher stimulus threshold, slower
+ *   conduction in tissue and a somewhat shorter APD. Reduced Excitability is
+ *   the stronger of the two.
+ * - Long APD / Short APD change only tau_close, the main APD knob, so their
+ *   excitability and conduction stay as in the Normal Cell.
+ */
+export const MS_CELL_PRESETS: Record<string, MsCellParams> = {
+  "Normal Cell": {
+    tau_in: 0.3,
+    tau_out: 6.0,
+    tau_open: 120.0,
+    tau_close: 80.0,
+    v_gate: 0.13
+  },
   "Slow Conduction": {
-    tau_in: 0.5,     // Slower depolarization
+    tau_in: 0.5,      // Smaller inward current: slower upstroke and conduction
     tau_out: 6.0,
     tau_open: 120.0,
     tau_close: 80.0,
@@ -293,23 +215,61 @@ export const MS_CELL_PRESETS: Record<string, Partial<MsParams>> = {
   },
   "Long APD": {
     tau_in: 0.3,
-    tau_out: 12.0,    // Slower repolarization = longer APD
+    tau_out: 6.0,
     tau_open: 120.0,
-    tau_close: 150.0, // Slower h inactivation = longer plateau
+    tau_close: 150.0, // Gate closes more slowly: longer APD (the paper's value)
     v_gate: 0.13
   },
   "Short APD": {
     tau_in: 0.3,
-    tau_out: 3.0,     // Faster repolarization = shorter APD
+    tau_out: 6.0,
     tau_open: 120.0,
-    tau_close: 30.0,  // Faster h inactivation = shorter plateau
+    tau_close: 40.0,  // Gate closes quickly: shorter APD
     v_gate: 0.13
   },
   "Reduced Excitability": {
-    tau_in: 0.3,
+    tau_in: 0.6,      // Much smaller inward current: higher stimulus threshold
     tau_out: 6.0,
-    tau_open: 180.0,  // Slower recovery
+    tau_open: 120.0,
     tau_close: 80.0,
-    v_gate: 0.15      // Higher threshold
+    v_gate: 0.13
   }
-}; 
+};
+
+/** Request handled by the worker (and the main-thread fallback) for a cell run. */
+export interface CellSimulationRequest {
+  params: MsParams;
+  timeSpan?: number;
+  initialV?: number;
+  initialH?: number;
+  stimulusFn?: {
+    amplitude?: number;
+    duration?: number;
+    start?: number;
+    s2Enabled?: boolean;
+    s2Amplitude?: number;
+    s2Duration?: number;
+    s2Start?: number;
+  };
+}
+
+/** Run a cell simulation from a request object (used by the worker and the fallback). */
+export function runCellRequest(request: CellSimulationRequest): MsResults {
+  const p = request.params ?? DEFAULT_MS_PARAMS;
+  const params: MsParams = {
+    tau_in: p.tau_in ?? DEFAULT_MS_PARAMS.tau_in,
+    tau_out: p.tau_out ?? DEFAULT_MS_PARAMS.tau_out,
+    tau_open: p.tau_open ?? DEFAULT_MS_PARAMS.tau_open,
+    tau_close: p.tau_close ?? DEFAULT_MS_PARAMS.tau_close,
+    v_gate: p.v_gate ?? DEFAULT_MS_PARAMS.v_gate,
+    dt: p.dt ?? DEFAULT_MS_PARAMS.dt
+  };
+  const s = request.stimulusFn;
+  let stimulus: (t: number) => number = () => 0;
+  if (s) {
+    const s1 = pulse(s.start ?? 5, s.duration ?? 1, s.amplitude ?? 1);
+    const s2 = s.s2Enabled ? pulse(s.s2Start ?? 200, s.s2Duration ?? 1, s.s2Amplitude ?? 1) : () => 0;
+    stimulus = (t) => s1(t) + s2(t);
+  }
+  return simulateMitchellSchaeffer(params, request.timeSpan ?? 500, request.initialV ?? 0, request.initialH ?? 1, stimulus);
+}

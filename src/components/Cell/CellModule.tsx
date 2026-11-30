@@ -92,7 +92,7 @@ const CellModule: React.FC = () => {
       dispatch(setResults(simulationResults));
       
       // Calculate metrics
-      const apd = calculateAPD(simulationResults, 0.1);
+      const apd = calculateAPD(simulationResults);
       const maxUpstrokeVelocity = calculateMaxUpstrokeVelocity(simulationResults);
       
       setMetrics({

@@ -1,10 +1,11 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { 
-  TissueParams, 
-  TissueData, 
-  TissueSimulationResults, 
+import {
+  TissueParams,
+  TissueFrame,
+  TissueSimulationResults,
   DEFAULT_TISSUE_PARAMS,
-  planarWaveStimulus
+  DEFAULT_TISSUE_DURATION,
+  DEFAULT_S2_SIZE
 } from '../../models/TissueModel';
 
 // Type for visualization mode selection
@@ -14,17 +15,62 @@ export enum VisualizationMode {
   ACTION_POTENTIAL_DURATION = 'apd',
 }
 
+/** Stimulus settings of the Tissue tab (times in ms). */
+export interface TissueStimulusSettings {
+  protocol: 'planar' | 's1s2';
+  s1Amplitude: number;
+  s1Duration: number;
+  s1StartTime: number;
+  s2Amplitude: number;
+  s2Duration: number;
+  s2StartTime: number;
+  /** Centre of the square S2 region. */
+  s2Row: number;
+  s2Col: number;
+  /** Side length of the square S2 region (cells). */
+  s2Size: number;
+}
+
+/** Circular non-conducting obstacle: centre and radius in cells. */
+export interface ObstacleSettings {
+  row: number;
+  col: number;
+  radius: number;
+}
+
+/** tau_close varies linearly from the left to the right column. */
+export interface RepolarizationGradientSettings {
+  enabled: boolean;
+  left: number;
+  right: number;
+}
+
 interface TissueState {
   params: TissueParams;
-  currentData: TissueData | null;
+  currentData: TissueFrame | null;
   results: TissueSimulationResults | null;
   simulationInProgress: boolean;
   currentTimeIndex: number;
   visualizationMode: VisualizationMode;
-  diffusionGradient: boolean;
+  simulationDuration: number;
+  stimulus: TissueStimulusSettings;
   conductionObstacle: boolean;
-  obstacleCoordinates: { row: number, col: number, width: number, height: number };
+  obstacle: ObstacleSettings;
+  repolarizationGradient: RepolarizationGradientSettings;
 }
+
+export const DEFAULT_TISSUE_STIMULUS: TissueStimulusSettings = {
+  protocol: 'planar',
+  s1Amplitude: 1.0,
+  s1Duration: 1.0,
+  s1StartTime: 1.0,
+  s2Amplitude: 1.0,
+  s2Duration: 1.0,
+  s2StartTime: 450.0,
+  s2Row: 50,
+  s2Col: 75,
+  s2Size: DEFAULT_S2_SIZE,
+};
 
 const initialState: TissueState = {
   params: DEFAULT_TISSUE_PARAMS,
@@ -33,9 +79,11 @@ const initialState: TissueState = {
   simulationInProgress: false,
   currentTimeIndex: 0,
   visualizationMode: VisualizationMode.VOLTAGE,
-  diffusionGradient: false,
+  simulationDuration: DEFAULT_TISSUE_DURATION,
+  stimulus: DEFAULT_TISSUE_STIMULUS,
   conductionObstacle: false,
-  obstacleCoordinates: { row: 40, col: 40, width: 20, height: 20 },
+  obstacle: { row: 50, col: 50, radius: 10 },
+  repolarizationGradient: { enabled: false, left: 60, right: 100 },
 };
 
 export const tissueSlice = createSlice({
@@ -45,61 +93,58 @@ export const tissueSlice = createSlice({
     updateTissueParameters: (state, action: PayloadAction<Partial<TissueParams>>) => {
       state.params = { ...state.params, ...action.payload };
     },
-    
-    setCurrentData: (state, action: PayloadAction<TissueData>) => {
+
+    setCurrentData: (state, action: PayloadAction<TissueFrame>) => {
       state.currentData = action.payload;
     },
-    
+
     setTissueResults: (state, action: PayloadAction<TissueSimulationResults>) => {
       state.results = action.payload;
-      
-      // Initialize current data to the first snapshot if available
       if (action.payload.snapshots && action.payload.snapshots.length > 0) {
         state.currentData = action.payload.snapshots[0];
         state.currentTimeIndex = 0;
       }
     },
-    
+
     setTissueSimulationStatus: (state, action: PayloadAction<boolean>) => {
       state.simulationInProgress = action.payload;
     },
-    
+
     setCurrentTimeIndex: (state, action: PayloadAction<number>) => {
       state.currentTimeIndex = action.payload;
-      
-      // Update current data to match the selected time index
       if (state.results?.snapshots && action.payload < state.results.snapshots.length) {
         state.currentData = state.results.snapshots[action.payload];
       }
     },
-    
+
     setVisualizationMode: (state, action: PayloadAction<VisualizationMode>) => {
       state.visualizationMode = action.payload;
     },
-    
-    toggleDiffusionGradient: (state) => {
-      state.diffusionGradient = !state.diffusionGradient;
-      
-      // Apply gradient to tissue parameters if enabled
-      if (state.diffusionGradient) {
-        // We're not actually modifying the tissue here - this would happen in the simulation
-        // but we mark the state so the visualization can represent it
-      }
+
+    setTissueSimulationDuration: (state, action: PayloadAction<number>) => {
+      state.simulationDuration = action.payload;
     },
-    
+
+    updateTissueStimulus: (state, action: PayloadAction<Partial<TissueStimulusSettings>>) => {
+      state.stimulus = { ...state.stimulus, ...action.payload };
+    },
+
     toggleConductionObstacle: (state) => {
       state.conductionObstacle = !state.conductionObstacle;
     },
-    
-    setObstacleCoordinates: (state, action: PayloadAction<{
-      row: number;
-      col: number;
-      width: number;
-      height: number;
-    }>) => {
-      state.obstacleCoordinates = action.payload;
+
+    setObstacle: (state, action: PayloadAction<Partial<ObstacleSettings>>) => {
+      state.obstacle = { ...state.obstacle, ...action.payload };
     },
-    
+
+    toggleRepolarizationGradient: (state) => {
+      state.repolarizationGradient.enabled = !state.repolarizationGradient.enabled;
+    },
+
+    setRepolarizationGradient: (state, action: PayloadAction<Partial<RepolarizationGradientSettings>>) => {
+      state.repolarizationGradient = { ...state.repolarizationGradient, ...action.payload };
+    },
+
     resetTissueState: (state) => {
       return { ...initialState, params: state.params };
     },
@@ -113,10 +158,13 @@ export const {
   setTissueSimulationStatus,
   setCurrentTimeIndex,
   setVisualizationMode,
-  toggleDiffusionGradient,
+  setTissueSimulationDuration,
+  updateTissueStimulus,
   toggleConductionObstacle,
-  setObstacleCoordinates,
+  setObstacle,
+  toggleRepolarizationGradient,
+  setRepolarizationGradient,
   resetTissueState,
 } = tissueSlice.actions;
 
-export default tissueSlice.reducer; 
+export default tissueSlice.reducer;

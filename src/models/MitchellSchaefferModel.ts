@@ -21,7 +21,7 @@
  * the reentry wavelength small enough to fit on the 100 x 100 tissue grid.
  */
 
-import { Beat, detectBeats } from './measurements';
+import { Beat, ClassifiedBeat, StimulusWindow, classifyBeats, detectBeats } from './measurements';
 
 export interface MsParams {
   tau_in: number;     // ms, inward current (excitability, upstroke)
@@ -145,6 +145,28 @@ export function applyS1S2Stimulus(
  */
 export function calculateBeats(results: MsResults): Beat[] {
   return detectBeats(results.v, results.time);
+}
+
+/** When the stimuli of a cell request were on (S1, and S2 if enabled). */
+export function cellStimulusWindows(request: CellSimulationRequest): StimulusWindow[] {
+  const s = request.stimulusFn;
+  if (!s) return [];
+  const s1Start = s.start ?? 5;
+  const windows: StimulusWindow[] = [{ startTime: s1Start, endTime: s1Start + (s.duration ?? 1) }];
+  if (s.s2Enabled) {
+    const s2Start = s.s2Start ?? 200;
+    windows.push({ startTime: s2Start, endTime: s2Start + (s.s2Duration ?? 1) });
+  }
+  return windows;
+}
+
+/**
+ * All responses in a cell trace, each marked as an action potential or a
+ * stimulus response (v pushed over 0.5 by the current while still refractory;
+ * see isStimulusResponse in measurements.ts).
+ */
+export function classifyCellBeats(results: MsResults, request: CellSimulationRequest): ClassifiedBeat[] {
+  return classifyBeats(calculateBeats(results), cellStimulusWindows(request));
 }
 
 /**

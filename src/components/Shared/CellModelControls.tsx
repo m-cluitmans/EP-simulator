@@ -33,11 +33,13 @@ interface CellModelControlsProps {
   /** Buttons (Cell tab) or a dropdown (Tissue, Arrhythmia). */
   presetStyle?: 'buttons' | 'select';
   disabled?: boolean;
+  /** Parameters set elsewhere (e.g. tau_close by a repolarization gradient): slider off, with this note. */
+  locked?: Partial<Record<ParamKey, string>>;
 }
 
 /** Preset choice plus the five Mitchell-Schaeffer parameter sliders. */
 const CellModelControls: React.FC<CellModelControlsProps> = ({
-  idPrefix, params, tips, onChange, presetStyle = 'select', disabled
+  idPrefix, params, tips, onChange, presetStyle = 'select', disabled, locked
 }) => {
   const current = matchingPreset(params);
   const applyPreset = (name: string) => {
@@ -91,7 +93,8 @@ const CellModelControls: React.FC<CellModelControlsProps> = ({
           unit={s.unit}
           digits={s.digits}
           tip={tips[s.key]}
-          disabled={disabled}
+          disabled={disabled || !!locked?.[s.key]}
+          hint={locked?.[s.key]}
           onChange={(v) => onChange({ [s.key]: v } as Partial<MsCellParams>)}
         />
       ))}

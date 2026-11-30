@@ -16,8 +16,11 @@ import {
   rectCells,
   markDisc,
   maskFraction,
-  resolveTissueParams
+  medianFirstApd,
+  resolveTissueParams,
+  stimulusWindowsOfCell
 } from './TissueModel';
+import { Beat, beatsOfCell, classifyBeats } from './measurements';
 
 export interface Rect {
   row: number;    // top row
@@ -52,7 +55,15 @@ export interface ArrhythmiaSimulationParams extends TissueParams {
   repolarizationGradient?: { left: number; right: number } | null;
 }
 
-export type S2Outcome = 'none' | 'no-capture' | 'conducted' | 'unidirectional-block';
+/**
+ * - none: no S2 was given
+ * - no-capture: S2 fell in refractory tissue
+ * - conducted: the S2 wave left the S2 region on every side that could be judged
+ * - unidirectional-block: it left on some sides and was blocked on others
+ * - undetermined: S2 was given, but no side of the S2 region has enough conducting
+ *   tissue around it to judge (fibrosis, grid edge)
+ */
+export type S2Outcome = 'none' | 'no-capture' | 'conducted' | 'unidirectional-block' | 'undetermined';
 export type Side = 'left' | 'right' | 'top' | 'bottom';
 export type SideResult = 'conducted' | 'blocked' | 'n/a';
 
@@ -86,7 +97,7 @@ export interface ArrhythmiaResults extends TissueSimulationResults {
   s2: S2Analysis;
   /** Actual fraction of non-conducting (fibrotic) cells, 0..1. */
   fibroticFraction: number;
-  /** Activations per cell explained by the stimuli (1 for S1, 2 with S2). */
+  /** Activations per cell explained by the stimuli: 1 for S1, 2 when an S2 was given and did not fail to capture. */
   expectedActivations: number;
 }
 
@@ -98,17 +109,11 @@ export const S2_BLOCK_DELAY = 40;
 export const S2_CAPTURE_WINDOW = 120;
 /** Reentry counts as sustained if extra activations occur within this many ms of the end. */
 export const SUSTAINED_WINDOW = 300;
-/**
- * A response that starts while the cell is being stimulated and lasts less than this
- * fraction of the tissue's median first-beat APD is a graded (local) response to the
- * current in still-refractory tissue, not an action potential. It is not counted as
- * an activation for reentry detection.
+/*
+ * Stimulus responses (v pushed over 0.5 by the stimulus current in tissue that is
+ * still refractory) are not counted as activations. The rule is shared with the
+ * Cell and Tissue tabs: see isStimulusResponse in measurements.ts.
  */
-export const GRADED_RESPONSE_FRACTION = 0.5;
-/** Graded responses are looked for in cells up to this distance (cells) from a stimulus ... */
-export const GRADED_RESPONSE_DISTANCE = 3;
-/** ... and starting up to this many ms after the stimulus ends. */
-export const GRADED_RESPONSE_DELAY = 20;
 /** Reentry must re-excite at least this many cells (a reentrant wave re-excites a region, not a cell). */
 export const MIN_REENTRY_CELLS = 25;
 
@@ -216,37 +221,21 @@ function rectBounds(rect: Rect, rows: number, cols: number) {
   };
 }
 
-/** Where and when a stimulus was applied (cells near it as a 0/1 mask). */
-export interface AppliedStimulus {
-  mask: Uint8Array;
-  startTime: number;
-  endTime: number;
-}
-
-function medianFirstApd(results: TissueSimulationResults): number {
-  const values: number[] = [];
-  results.apd.forEach((row) => row.forEach((a) => { if (a > 0) values.push(a); }));
-  if (values.length === 0) return 0;
-  values.sort((a, b) => a - b);
-  return values[Math.floor(values.length / 2)];
-}
-
 /**
  * Reentry: some cell activates more often than the delivered stimuli can explain
  * (once for S1, once more for the S2 wave). An extra activation can only come
  * from a wave that travelled around and re-excited tissue it had already passed.
- * Graded responses (v pushed over 0.5 by the stimulus current in tissue that is
- * still refractory) are not counted as activations.
+ * Stimulus responses (see isStimulusResponse in measurements.ts) are not counted
+ * as activations.
  */
 export function analyzeReentry(
   results: TissueSimulationResults,
   expectedActivations: number,
-  duration: number,
-  stimuli: AppliedStimulus[] = []
+  duration: number
 ): ReentryAnalysis & { locations: { row: number; col: number }[] } {
-  const { rows, cols, beatOffsets, beatActivations, beatApds, nonConducting } = results;
+  const { rows, cols, nonConducting } = results;
   const n = rows * cols;
-  const gradedLimit = GRADED_RESPONSE_FRACTION * medianFirstApd(results);
+  const referenceApd = medianFirstApd(results);
   let cellCount = 0;
   let cycles = 0;
   let firstTime: number | null = null;
@@ -255,14 +244,11 @@ export function analyzeReentry(
 
   for (let c = 0; c < n; c++) {
     if (nonConducting[c]) continue;
-    const acts: number[] = [];
-    for (let k = beatOffsets[c]; k < beatOffsets[c + 1]; k++) {
-      const t = beatActivations[k];
-      const apd = beatApds[k];
-      const graded = apd >= 0 && apd < gradedLimit &&
-        stimuli.some((s) => s.mask[c] === 1 && t >= s.startTime && t <= s.endTime + GRADED_RESPONSE_DELAY);
-      if (!graded) acts.push(t);
-    }
+    const all: Beat[] = beatsOfCell(results, c);
+    if (all.length <= expectedActivations) continue; // cannot have extra activations
+    const acts = classifyBeats(all, stimulusWindowsOfCell(results, c), referenceApd)
+      .filter((b) => !b.stimulusResponse)
+      .map((b) => b.activation);
     const extra = acts.length - expectedActivations;
     if (extra <= 0) continue;
     cellCount++;
@@ -348,7 +334,7 @@ export function analyzeS2(
   });
 
   const judged = Object.keys(reach) as Side[];
-  if (judged.length === 0) return { outcome: 'none', sides, blockLocations: [] };
+  if (judged.length === 0) return { outcome: 'undetermined', sides, blockLocations: [] };
   const fastest = Math.min(...judged.map((s) => reach[s] as number));
   if (!(fastest <= S2_CAPTURE_WINDOW)) {
     judged.forEach((s) => { sides[s] = 'blocked'; });
@@ -420,22 +406,10 @@ export function simulateArrhythmia(
     progressCallback
   );
 
-  const applied: AppliedStimulus[] = stimuli.map((st) => {
-    // The stimulated cells plus a margin (graded responses spread a few cells electrotonically)
-    const mask = new Uint8Array(rows * cols);
-    const g = GRADED_RESPONSE_DISTANCE;
-    st.cells.forEach((c) => {
-      const i = Math.floor(c / cols);
-      const j = c % cols;
-      for (let a = Math.max(0, i - g); a <= Math.min(rows - 1, i + g); a++) {
-        for (let b = Math.max(0, j - g); b <= Math.min(cols - 1, j + g); b++) mask[a * cols + b] = 1;
-      }
-    });
-    return { mask, startTime: st.startTime, endTime: st.startTime + st.duration };
-  });
-  const expectedActivations = s2Enabled ? 2 : 1;
-  const reentry = analyzeReentry(results, expectedActivations, duration, applied);
+  // Judge S2 first: an S2 that did not capture explains no activation
   const s2 = analyzeS2(results, s2Location, s2StartTime, s2Enabled);
+  const expectedActivations = s2Enabled && s2.outcome !== 'no-capture' ? 2 : 1;
+  const reentry = analyzeReentry(results, expectedActivations, duration);
 
   return {
     ...results,

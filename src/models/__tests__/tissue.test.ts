@@ -7,7 +7,10 @@ import {
   rectCells,
   resolveTissueParams,
   runTissue,
-  runTissueRequest
+  runTissueRequest,
+  simdKernelAvailable,
+  markDisc,
+  centredSquareCells
 } from '../TissueModel';
 import { MS_CELL_PRESETS } from '../MitchellSchaefferModel';
 
@@ -96,5 +99,37 @@ describe('Tissue conduction', () => {
     const { rows, cols } = DEFAULT_TISSUE_PARAMS;
     const frames = Math.floor(2000 / 5) + 1;
     expect((frames * rows * cols * 4) / 1e6).toBeLessThan(20);
+  });
+});
+
+describe('Solver kernels', () => {
+  test('the WebAssembly SIMD kernel is available here (so the next test compares two kernels)', () => {
+    expect(simdKernelAvailable()).toBe(true);
+  });
+
+  test('SIMD and JavaScript kernels give bit-for-bit the same results', () => {
+    // Odd column count (scalar tail), an obstacle (irregular cells), a gradient and two stimuli
+    const rows = 31;
+    const cols = 45;
+    const nonConducting = new Uint8Array(rows * cols);
+    markDisc(nonConducting, rows, cols, 15, 22, 5);
+    const config = {
+      params: resolveTissueParams({ rows, cols, diffusionCoefficient: 0.3 }),
+      duration: 600,
+      stimuli: [
+        { startTime: 1, duration: 1, amplitude: 1, cells: rectCells(rows, cols, 0, 0, 3, rows) },
+        { startTime: 330, duration: 2, amplitude: 1, cells: centredSquareCells(rows, cols, 8, 35, 6) }
+      ],
+      nonConducting,
+      tauCloseGradient: { left: 60, right: 100 },
+      saveInterval: 5
+    };
+    const a = runTissue({ ...config, useSimd: true });
+    const b = runTissue({ ...config, useSimd: false });
+    expect(Buffer.from(a.frames.buffer).equals(Buffer.from(b.frames.buffer))).toBe(true);
+    expect(Array.from(a.beatOffsets)).toEqual(Array.from(b.beatOffsets));
+    expect(Array.from(a.beatActivations)).toEqual(Array.from(b.beatActivations));
+    expect(Array.from(a.beatApds)).toEqual(Array.from(b.beatApds));
+    expect(a.beatActivations.length).toBeGreaterThan(rows * cols);
   });
 });

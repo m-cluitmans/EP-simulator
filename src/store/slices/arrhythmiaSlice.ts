@@ -51,6 +51,8 @@ interface ArrhythmiaState {
   fibrosisSeed: number;
   simulationDuration: number;
   results: ArrhythmiaResults | null;
+  /** The request that produced `results` (stored with them, so the display never mixes runs and settings). */
+  resultsRequest: ArrhythmiaSimulationParams | null;
   currentTimeIndex: number;
 }
 
@@ -88,6 +90,7 @@ const initialState: ArrhythmiaState = {
   fibrosisSeed: DEFAULT_FIBROSIS_SEED,
   simulationDuration: DEFAULT_ARRHYTHMIA_DURATION,
   results: null,
+  resultsRequest: null,
   currentTimeIndex: 0,
 };
 
@@ -190,8 +193,10 @@ export const arrhythmiaSlice = createSlice({
       state.simulationDuration = action.payload;
     },
 
-    setArrhythmiaResults: (state, action: PayloadAction<ArrhythmiaResults>) => {
-      state.results = action.payload;
+    /** Results and the request that produced them, always set together. */
+    setArrhythmiaResults: (state, action: PayloadAction<{ results: ArrhythmiaResults; request: ArrhythmiaSimulationParams }>) => {
+      state.results = action.payload.results;
+      state.resultsRequest = action.payload.request;
       state.currentTimeIndex = 0;
     },
 

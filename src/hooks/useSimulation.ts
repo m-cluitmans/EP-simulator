@@ -51,6 +51,8 @@ export function useSimulation<P extends object, R>(
   const [status, setStatus] = useState<SimulationStatus>(SimulationStatus.IDLE);
   const [progress, setProgress] = useState<number>(0);
   const [results, setResults] = useState<R | null>(null);
+  /** The request that produced `results` (set together with them). */
+  const [resultsRequest, setResultsRequest] = useState<P | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [estimatedTimeRemaining, setEstimatedTimeRemaining] = useState<number | null>(null);
 
@@ -60,6 +62,8 @@ export function useSimulation<P extends object, R>(
   const watchdogRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const runIdRef = useRef(0);
   const debugInfoRef = useRef({ lastMessageTime: 0, messageCount: 0, lastMessageType: 'none' });
+  /** True while the stall warning is shown (cleared by any later message). */
+  const stalledRef = useRef(false);
 
   const updateStatus = useCallback((s: SimulationStatus) => {
     statusRef.current = s;
@@ -88,25 +92,37 @@ export function useSimulation<P extends object, R>(
     };
   }, [stopWatchdog, terminateWorker]);
 
+  /** Remove the stall warning once the worker is heard from again. */
+  const clearStall = useCallback(() => {
+    if (stalledRef.current) {
+      stalledRef.current = false;
+      setError(null);
+    }
+  }, []);
+
   const reportProgress = useCallback((percent: number) => {
+    clearStall();
     setProgress(percent);
     if (percent > 0) {
       const elapsed = (Date.now() - startTimeRef.current) / 1000;
       const total = (elapsed / percent) * 100;
       setEstimatedTimeRemaining(Math.max(0, total - elapsed));
     }
-  }, []);
+  }, [clearStall]);
 
-  const finishWithResults = useCallback((r: R) => {
+  const finishWithResults = useCallback((r: R, request: P) => {
     stopWatchdog();
+    clearStall();
     setResults(r);
+    setResultsRequest(request);
     setProgress(100);
     setEstimatedTimeRemaining(0);
     updateStatus(SimulationStatus.COMPLETED);
-  }, [stopWatchdog, updateStatus]);
+  }, [stopWatchdog, clearStall, updateStatus]);
 
   const failWith = useCallback((message: string) => {
     stopWatchdog();
+    stalledRef.current = false;
     terminateWorker();
     setError(message);
     setEstimatedTimeRemaining(null);
@@ -120,7 +136,7 @@ export function useSimulation<P extends object, R>(
       if (runIdRef.current !== runId) return;
       try {
         const r = fallbackFunction(params);
-        if (runIdRef.current === runId) finishWithResults(r);
+        if (runIdRef.current === runId) finishWithResults(r, params);
       } catch (err) {
         if (runIdRef.current === runId) failWith(err instanceof Error ? err.message : 'Unknown error');
       }
@@ -137,8 +153,10 @@ export function useSimulation<P extends object, R>(
 
     setProgress(0);
     setError(null);
+    stalledRef.current = false;
     setEstimatedTimeRemaining(null);
     setResults(null);
+    setResultsRequest(null);
     debugInfoRef.current = { lastMessageTime: Date.now(), messageCount: 0, lastMessageType: 'none' };
     startTimeRef.current = Date.now();
     updateStatus(SimulationStatus.RUNNING);
@@ -161,13 +179,14 @@ export function useSimulation<P extends object, R>(
       };
       switch (type) {
         case 'start':
+          clearStall();
           break;
         case 'progress':
           if (typeof payload === 'number') reportProgress(payload);
           break;
         case 'result':
           terminateWorker();
-          if (payload) finishWithResults(payload as R);
+          if (payload) finishWithResults(payload as R, params);
           else failWith('Received empty result from simulation');
           break;
         case 'error':
@@ -188,13 +207,14 @@ export function useSimulation<P extends object, R>(
         stopWatchdog();
         return;
       }
-      if (Date.now() - debugInfoRef.current.lastMessageTime > STALL_TIMEOUT) {
+      if (!stalledRef.current && Date.now() - debugInfoRef.current.lastMessageTime > STALL_TIMEOUT) {
+        stalledRef.current = true;
         setError('Simulation appears to be stalled. Cancel and try again, or refresh the page.');
       }
     }, 3000);
 
     worker.postMessage({ type: simulationType, ...params });
-  }, [runInMainThread, reportProgress, finishWithResults, failWith, stopWatchdog, terminateWorker, updateStatus, simulationType]);
+  }, [runInMainThread, reportProgress, finishWithResults, failWith, clearStall, stopWatchdog, terminateWorker, updateStatus, simulationType]);
 
   /**
    * Cancel the current simulation (terminates the worker).
@@ -203,13 +223,17 @@ export function useSimulation<P extends object, R>(
     runIdRef.current++;
     stopWatchdog();
     terminateWorker();
+    clearStall();
     setProgress(0);
     setEstimatedTimeRemaining(null);
     updateStatus(SimulationStatus.IDLE);
-  }, [stopWatchdog, terminateWorker, updateStatus]);
+  }, [stopWatchdog, terminateWorker, clearStall, updateStatus]);
 
   /** Forget the last results. */
-  const clearResults = useCallback(() => setResults(null), []);
+  const clearResults = useCallback(() => {
+    setResults(null);
+    setResultsRequest(null);
+  }, []);
 
   const getDebugInfo = useCallback(() => {
     return {
@@ -227,6 +251,7 @@ export function useSimulation<P extends object, R>(
     status,
     progress,
     results,
+    resultsRequest,
     error,
     estimatedTimeRemaining,
     runSimulation,

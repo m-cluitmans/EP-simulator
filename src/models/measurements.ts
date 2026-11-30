@@ -63,14 +63,13 @@ export interface GridBeats {
 /**
  * Records beats for every cell of a grid while a simulation runs.
  *
- * The solver checks the crossings itself (it already has the old and new
- * voltage of every cell) and calls activate()/repolarize(); `inBeat` tells it
- * which crossing to look for. update() does the same for callers that only
- * have whole voltage arrays.
+ * After each time step the solver calls scan(old, new, t, dt) with the voltages
+ * before and after the step. scan() looks for the two crossings that matter (v up
+ * through 0.5 outside a beat, v down through 0.1 inside a beat) in one tight
+ * loop, so the solver's own loop stays free of bookkeeping.
  */
 export class GridBeatTracker {
   private readonly n: number;
-  private readonly prev: Float64Array;
   /** 1 while a cell is in a beat (activated, not yet below 0.1). */
   readonly inBeat: Uint8Array;
   private readonly openBeat: Int32Array;
@@ -78,12 +77,8 @@ export class GridBeatTracker {
   private readonly acts: number[] = [];
   private readonly apds: number[] = [];
 
-  constructor(n: number, initialV?: ArrayLike<number>) {
+  constructor(n: number) {
     this.n = n;
-    this.prev = new Float64Array(n);
-    if (initialV) {
-      for (let i = 0; i < n; i++) this.prev[i] = initialV[i];
-    }
     this.inBeat = new Uint8Array(n);
     this.openBeat = new Int32Array(n);
   }
@@ -105,23 +100,44 @@ export class GridBeatTracker {
   }
 
   /**
-   * Check all cells against their previous voltages.
-   * @param v voltages at time t
-   * @param t time of `v` (ms); the previous voltages belong to t - dt
-   * @param skip optional mask of cells to ignore (non-conducting tissue)
+   * Check all cells for crossings during one step.
+   * @param vOld voltages at time t - dt
+   * @param vNew voltages at time t
    */
-  update(v: ArrayLike<number>, t: number, dt: number, skip?: Uint8Array | null): void {
-    const prev = this.prev;
-    for (let i = 0; i < this.n; i++) {
-      if (skip && skip[i]) continue;
-      const v0 = prev[i];
-      const v1 = v[i];
-      if (!this.inBeat[i]) {
-        if (v0 < ACTIVATION_THRESHOLD && v1 >= ACTIVATION_THRESHOLD) this.activate(i, t, dt, v0, v1);
-      } else if (v0 > REPOLARIZATION_THRESHOLD && v1 <= REPOLARIZATION_THRESHOLD) {
-        this.repolarize(i, t, dt, v0, v1);
+  scan(vOld: ArrayLike<number>, vNew: ArrayLike<number>, t: number, dt: number): void {
+    const act = ACTIVATION_THRESHOLD;
+    const rep = REPOLARIZATION_THRESHOLD;
+    const n = this.n;
+    for (let c = 0; c < n; c++) {
+      const v0 = vOld[c];
+      const v1 = vNew[c];
+      // Cheap pre-check: up through 0.5, or down through 0.1 (most cells do neither)
+      if (v1 >= act ? v0 < act : v0 > rep && v1 <= rep) {
+        if (this.inBeat[c] === 0) {
+          if (v1 >= act && v0 < act) this.activate(c, t, dt, v0, v1);
+        } else if (v1 <= rep && v0 > rep) {
+          this.repolarize(c, t, dt, v0, v1);
+        }
       }
-      prev[i] = v1;
+    }
+  }
+
+  /**
+   * The same check as scan(), but only for the listed cells (a superset of the
+   * cells that crossed, e.g. from the SIMD pre-filter).
+   */
+  checkCells(vOld: ArrayLike<number>, vNew: ArrayLike<number>, t: number, dt: number, cells: ArrayLike<number>, count: number): void {
+    const act = ACTIVATION_THRESHOLD;
+    const rep = REPOLARIZATION_THRESHOLD;
+    for (let q = 0; q < count; q++) {
+      const c = cells[q];
+      const v0 = vOld[c];
+      const v1 = vNew[c];
+      if (this.inBeat[c] === 0) {
+        if (v1 >= act && v0 < act) this.activate(c, t, dt, v0, v1);
+      } else if (v1 <= rep && v0 > rep) {
+        this.repolarize(c, t, dt, v0, v1);
+      }
     }
   }
 
@@ -157,4 +173,75 @@ export function beatsOfCell(beats: GridBeats, cellIndex: number): Beat[] {
 /** Number of beats (activations) of one grid cell. */
 export function beatCountOfCell(beats: GridBeats, cellIndex: number): number {
   return beats.beatOffsets[cellIndex + 1] - beats.beatOffsets[cellIndex];
+}
+
+// ---------------------------------------------------------------------------
+// Stimulus responses (one rule for the Cell, Tissue and Arrhythmia tabs)
+// ---------------------------------------------------------------------------
+
+/**
+ * A strong stimulus current can push v over 0.5 in a cell that is still
+ * refractory. v then falls back soon after the current stops: a stimulus
+ * response, not an action potential. The rule used everywhere:
+ *
+ *   a beat (other than the cell's first) is a stimulus response when it starts
+ *   while a stimulus is on, or up to STIMULUS_RESPONSE_DELAY ms after it ends,
+ *   and its APD is shorter than STIMULUS_RESPONSE_FRACTION of the cell's first APD.
+ *
+ * In tissue, only stimuli at most STIMULUS_RESPONSE_DISTANCE cells away count
+ * (the current spreads a few cells electrotonically).
+ */
+export const STIMULUS_RESPONSE_FRACTION = 0.5;
+/** ms after the end of a stimulus in which a response can still be a stimulus response. */
+export const STIMULUS_RESPONSE_DELAY = 20;
+/** cells from a stimulated cell within which a response can be a stimulus response. */
+export const STIMULUS_RESPONSE_DISTANCE = 3;
+
+/** When a stimulus was on (ms). */
+export interface StimulusWindow {
+  startTime: number;
+  endTime: number;
+}
+
+/** A beat with the stimulus-response verdict. */
+export interface ClassifiedBeat extends Beat {
+  /** True when this is a stimulus response, not an action potential (see STIMULUS_RESPONSE_FRACTION). */
+  stimulusResponse: boolean;
+}
+
+/**
+ * The rule above for one response.
+ * @param referenceApd the APD of the cell's first beat (ms)
+ */
+export function isStimulusResponse(
+  activation: number,
+  apd: number | null,
+  referenceApd: number | null,
+  windows: ReadonlyArray<StimulusWindow>
+): boolean {
+  if (apd === null || apd < 0 || referenceApd === null || !(referenceApd > 0)) return false;
+  if (apd >= STIMULUS_RESPONSE_FRACTION * referenceApd) return false;
+  for (let i = 0; i < windows.length; i++) {
+    const w = windows[i];
+    if (activation >= w.startTime && activation <= w.endTime + STIMULUS_RESPONSE_DELAY) return true;
+  }
+  return false;
+}
+
+/**
+ * Mark the stimulus responses among a cell's beats. The first beat is the
+ * reference and is never a stimulus response.
+ * @param fallbackReferenceApd used when the first beat has not repolarized (e.g. the tissue's median APD)
+ */
+export function classifyBeats(
+  beats: ReadonlyArray<Beat>,
+  windows: ReadonlyArray<StimulusWindow>,
+  fallbackReferenceApd: number | null = null
+): ClassifiedBeat[] {
+  const first = beats.length > 0 ? beats[0].apd : null;
+  const reference = first !== null && first > 0 ? first : fallbackReferenceApd;
+  return beats.map((b, i) => ({
+    ...b,
+    stimulusResponse: i > 0 && isStimulusResponse(b.activation, b.apd, reference, windows)
+  }));
 }

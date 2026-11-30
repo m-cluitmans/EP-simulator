@@ -38,7 +38,7 @@ const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, tip,
     const y = d3.scaleLinear().domain([0, 1.05]).range([h, 0]);
     const g = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
 
-    // APD spans per beat
+    // APD spans per beat (stimulus responses in grey)
     beats.forEach((b) => {
       const end = b.apd === null ? tMax : b.activation + b.apd;
       g.append('rect')
@@ -46,7 +46,7 @@ const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, tip,
         .attr('y', 0)
         .attr('width', Math.max(1, x(end) - x(b.activation)))
         .attr('height', h)
-        .attr('fill', 'rgba(219, 39, 119, 0.10)');
+        .attr('fill', b.stimulusResponse ? 'rgba(107, 114, 128, 0.12)' : 'rgba(219, 39, 119, 0.10)');
     });
 
     // Measurement levels
@@ -106,8 +106,10 @@ const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, tip,
           </thead>
           <tbody>
             {beats.map((b, i) => (
-              <tr key={i}>
-                <td className="pr-4">{i + 1}</td>
+              <tr key={i} className={b.stimulusResponse ? 'text-gray-500' : ''}>
+                <td className="pr-4">
+                  {b.stimulusResponse ? 'stimulus response (not a beat)' : beats.slice(0, i + 1).filter((x) => !x.stimulusResponse).length}
+                </td>
                 <td className="pr-4">{b.activation.toFixed(1)}</td>
                 <td className="pr-4">{i > 0 ? (b.activation - beats[i - 1].activation).toFixed(1) : '–'}</td>
                 <td className="pr-4">{b.apd === null ? 'not repolarized by the end' : b.apd.toFixed(1)}</td>
@@ -115,6 +117,12 @@ const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, tip,
             ))}
           </tbody>
         </table>
+      )}
+      {beats.some((b) => b.stimulusResponse) && (
+        <p className="text-xs text-gray-600 mt-2">
+          A stimulus response is v pushed over 0.5 by the stimulus current while the cell was still refractory. It starts
+          during the stimulus and lasts less than half the cell's first APD, so it is not counted as a beat.
+        </p>
       )}
     </div>
   );

@@ -51,6 +51,8 @@ interface TissueState {
   params: TissueParams;
   currentData: TissueFrame | null;
   results: TissueSimulationResults | null;
+  /** The request that produced `results` (stored with them, so the display never mixes runs and settings). */
+  resultsRequest: TissueSimulationRequest | null;
   simulationInProgress: boolean;
   currentTimeIndex: number;
   visualizationMode: VisualizationMode;
@@ -78,6 +80,7 @@ const initialState: TissueState = {
   params: DEFAULT_TISSUE_PARAMS,
   currentData: null,
   results: null,
+  resultsRequest: null,
   simulationInProgress: false,
   currentTimeIndex: 0,
   visualizationMode: VisualizationMode.VOLTAGE,
@@ -135,12 +138,13 @@ export const tissueSlice = createSlice({
       state.currentData = action.payload;
     },
 
-    setTissueResults: (state, action: PayloadAction<TissueSimulationResults>) => {
-      state.results = action.payload;
-      if (action.payload.snapshots && action.payload.snapshots.length > 0) {
-        state.currentData = action.payload.snapshots[0];
-        state.currentTimeIndex = 0;
-      }
+    /** Results and the request that produced them, always set together. */
+    setTissueResults: (state, action: PayloadAction<{ results: TissueSimulationResults; request: TissueSimulationRequest }>) => {
+      const { results, request } = action.payload;
+      state.results = results;
+      state.resultsRequest = request;
+      state.currentTimeIndex = 0;
+      state.currentData = results.snapshots && results.snapshots.length > 0 ? results.snapshots[0] : null;
     },
 
     setTissueSimulationStatus: (state, action: PayloadAction<boolean>) => {

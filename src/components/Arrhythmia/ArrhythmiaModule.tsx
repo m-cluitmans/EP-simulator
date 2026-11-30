@@ -18,11 +18,12 @@ import {
 } from '../../store/slices/arrhythmiaSlice';
 import { useArrhythmiaSimulation, SimulationStatus } from '../../hooks/useSimulation';
 import { useFramePlayer } from '../../hooks/useFramePlayer';
-import { ArrhythmiaResults, ArrhythmiaSimulationParams, Side } from '../../models/ArrhythmiaModel';
+import { ArrhythmiaResults, Side } from '../../models/ArrhythmiaModel';
 import ArrhythmiaVisualization from './ArrhythmiaVisualization';
 import S1S2Controls from './S1S2Controls';
 import CellTracePanel from '../common/CellTracePanel';
 import SimulationProgress from '../common/SimulationProgress';
+import PreviousRunNotice, { previousRunClass } from '../common/PreviousRunNotice';
 import EducationalPanel from '../Shared/EducationalPanel';
 import SelfAssessmentQuiz from '../Shared/SelfAssessmentQuiz';
 import CellModelControls from '../Shared/CellModelControls';
@@ -57,6 +58,8 @@ function s2Summary(r: ArrhythmiaResults): string {
       return 'No S2 was given.';
     case 'no-capture':
       return 'S2 did not capture: it fell in tissue that was still refractory.';
+    case 'undetermined':
+      return 'S2 was given, but what its wave did cannot be judged: there is too little conducting tissue around the S2 region (fibrosis or the grid edge). Watch the animation.';
     case 'conducted':
       return 'S2 captured and its wave spread in all directions (no unidirectional block).';
     case 'unidirectional-block': {
@@ -94,6 +97,7 @@ const ArrhythmiaModule: React.FC = () => {
     repolarizationGradient: gradient,
     simulationDuration,
     results,
+    resultsRequest: shownRequest,
     currentTimeIndex
   } = arrState;
 
@@ -101,8 +105,6 @@ const ArrhythmiaModule: React.FC = () => {
   const [fps, setFps] = useState(25);
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
   const [showMarkers, setShowMarkers] = useState(true);
-  const [lastRequest, setLastRequest] = useState<ArrhythmiaSimulationParams | null>(null);
-  const [runRequest, setShownRequest] = useState<ArrhythmiaSimulationParams | null>(null);
 
   const {
     status,
@@ -110,31 +112,29 @@ const ArrhythmiaModule: React.FC = () => {
     error,
     estimatedTimeRemaining,
     results: simulationResults,
+    resultsRequest: simulationRequest,
     runSimulation,
     cancelSimulation
   } = useArrhythmiaSimulation();
   const running = status === SimulationStatus.RUNNING;
 
+  // Results and their request go to the store together: everything below describes the run shown,
+  // also after switching tabs, never the current (possibly changed) settings
   useEffect(() => {
-    if (status === SimulationStatus.COMPLETED && simulationResults) {
-      dispatch(setArrhythmiaResults(simulationResults));
-      setShownRequest(lastRequest);
+    if (status === SimulationStatus.COMPLETED && simulationResults && simulationRequest) {
+      dispatch(setArrhythmiaResults({ results: simulationResults, request: simulationRequest }));
       setSelectedCell(null);
     }
-  }, [status, simulationResults, lastRequest, dispatch]);
+  }, [status, simulationResults, simulationRequest, dispatch]);
 
   const frameCount = results ? results.frameTimes.length : 0;
   useFramePlayer(isAnimating, frameCount, fps, currentTimeIndex, (i) => dispatch(setCurrentArrhythmiaTimeIndex(i)));
 
   const runArrhythmiaSimulation = () => {
     setIsAnimating(false);
-    const request = buildArrhythmiaRequest(arrState);
-    setLastRequest(request);
-    runSimulation(request);
+    runSimulation(buildArrhythmiaRequest(arrState));
   };
 
-  // After switching tabs the local request is gone; the results in the store still match the current settings closely
-  const shownRequest = runRequest ?? (results ? buildArrhythmiaRequest(arrState) : null);
   const s2Shown = shownRequest && shownRequest.s2Amplitude > 0 && shownRequest.s2Duration > 0 ? shownRequest.s2Location : null;
   const usesDensity = fibrosisPattern === FibrosisPattern.DIFFUSE || fibrosisPattern === FibrosisPattern.PATCHY || fibrosisPattern === FibrosisPattern.COMPACT;
 
@@ -348,7 +348,7 @@ const ArrhythmiaModule: React.FC = () => {
               </div>
               {gradient.enabled && (
                 <div className="ml-6 space-y-3">
-                  <p className="text-xs text-gray-600">Replaces the τ_close of the cell model.</p>
+                  <p className="text-xs text-gray-600">Replaces the τ_close of the cell model (that slider is off while the gradient is on).</p>
                   <Slider
                     id="arr-gradient-left"
                     label="τ_close at the left edge"
@@ -381,6 +381,7 @@ const ArrhythmiaModule: React.FC = () => {
               params={tissueParams}
               tips={arrhythmiaParameterTooltips}
               onChange={(update) => dispatch(updateTissueParams(update))}
+              locked={gradient.enabled ? { tau_close: 'Set by the repolarization gradient (left to right) while it is on.' } : undefined}
             />
           </div>
 
@@ -421,9 +422,10 @@ const ArrhythmiaModule: React.FC = () => {
         <div className="lg:col-span-2">
           <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
             <h3 className="text-lg font-semibold mb-4">Arrhythmia visualization</h3>
+            {results && shownRequest && <PreviousRunNotice running={running} />}
 
             {results && shownRequest ? (
-              <>
+              <div className={previousRunClass(running)}>
                 <div className="flex flex-wrap items-center gap-3 mb-2">
                   <button
                     onClick={() => setIsAnimating(!isAnimating)}
@@ -468,7 +470,7 @@ const ArrhythmiaModule: React.FC = () => {
                   selectedCell={selectedCell}
                   onCellClick={(row, col) => setSelectedCell({ row, col })}
                 />
-              </>
+              </div>
             ) : (
               <div className="flex items-center justify-center h-96 bg-gray-100 rounded">
                 <p className="text-gray-500">Run a simulation to see arrhythmia patterns</p>
@@ -479,7 +481,8 @@ const ArrhythmiaModule: React.FC = () => {
           {results && shownRequest && (
             <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
               <h3 className="text-lg font-semibold mb-3">What happened</h3>
-              <div className="space-y-3 text-sm">
+              <PreviousRunNotice running={running} />
+              <div className={`space-y-3 text-sm ${previousRunClass(running)}`}>
                 <div className={`p-3 rounded ${results.reentryDetected ? 'bg-fuchsia-50 border border-fuchsia-200' : 'bg-gray-50'}`}>
                   <TipLabel tip={arrhythmiaResultTooltips.reentryFlag} className="font-semibold text-gray-800">
                     Reentry: {results.reentryDetected ? 'detected' : 'not detected'}
@@ -513,11 +516,14 @@ const ArrhythmiaModule: React.FC = () => {
               <TipLabel tip={arrhythmiaResultTooltips.perBeatApd} className="block text-lg font-semibold mb-2">
                 Activation times and APD per beat
               </TipLabel>
-              {selectedCell ? (
-                <CellTracePanel results={results} row={selectedCell.row} col={selectedCell.col} tip={arrhythmiaResultTooltips.perBeatApd} />
-              ) : (
-                <p className="text-sm text-gray-600">Click a cell in the tissue to see each of its beats.</p>
-              )}
+              <PreviousRunNotice running={running} />
+              <div className={previousRunClass(running)}>
+                {selectedCell ? (
+                  <CellTracePanel results={results} row={selectedCell.row} col={selectedCell.col} tip={arrhythmiaResultTooltips.perBeatApd} />
+                ) : (
+                  <p className="text-sm text-gray-600">Click a cell in the tissue to see each of its beats.</p>
+                )}
+              </div>
             </div>
           )}
 

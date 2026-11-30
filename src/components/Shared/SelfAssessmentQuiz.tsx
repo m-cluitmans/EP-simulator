@@ -1,5 +1,21 @@
 import React, { useState } from 'react';
 
+/**
+ * A random order of the options of every question (Fisher-Yates), fixed for one
+ * quiz session and drawn again on reset, so the position of the right answer
+ * gives nothing away.
+ */
+function shuffledOrders(questions: { options: string[] }[]): number[][] {
+  return questions.map((q) => {
+    const order = q.options.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    return order;
+  });
+}
+
 interface QuizQuestion {
   question: string;
   options: string[];
@@ -25,8 +41,16 @@ const SelfAssessmentQuiz: React.FC<SelfAssessmentQuizProps> = ({
   const [showAnswer, setShowAnswer] = useState(false);
   const [correctAnswers, setCorrectAnswers] = useState(0);
   const [quizCompleted, setQuizCompleted] = useState(false);
-  
+  // Display order of the options; selectedOption and correctIndex are indices into the original options
+  const [orders, setOrders] = useState<number[][]>(() => shuffledOrders(questions));
+  const currentQuestion = questions[currentQuestionIndex];
+  const currentOrder =
+    orders[currentQuestionIndex] && orders[currentQuestionIndex].length === currentQuestion.options.length
+      ? orders[currentQuestionIndex]
+      : currentQuestion.options.map((_, i) => i);
+
   const resetQuiz = () => {
+    setOrders(shuffledOrders(questions));
     setCurrentQuestionIndex(0);
     setSelectedOption(null);
     setShowAnswer(false);
@@ -84,21 +108,23 @@ const SelfAssessmentQuiz: React.FC<SelfAssessmentQuizProps> = ({
           </div>
           
           <div className="mb-4 space-y-2">
-            {questions[currentQuestionIndex].options.map((option, index) => (
-              <div 
+            {currentOrder.map((index) => (
+              <div
                 key={index}
                 className={`p-3 border rounded cursor-pointer ${
-                  selectedOption === index 
-                    ? showAnswer 
-                      ? index === questions[currentQuestionIndex].correctIndex 
-                        ? 'border-green-500 bg-green-50' 
+                  selectedOption === index
+                    ? showAnswer
+                      ? index === currentQuestion.correctIndex
+                        ? 'border-green-500 bg-green-50'
                         : 'border-red-500 bg-red-50'
                       : 'border-blue-500 bg-blue-50'
-                    : 'hover:bg-gray-50'
+                    : showAnswer && index === currentQuestion.correctIndex
+                      ? 'border-green-500'
+                      : 'hover:bg-gray-50'
                 }`}
                 onClick={() => handleOptionSelect(index)}
               >
-                {option}
+                {currentQuestion.options[index]}
               </div>
             ))}
           </div>

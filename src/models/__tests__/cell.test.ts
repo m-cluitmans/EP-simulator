@@ -6,9 +6,12 @@ import {
   calculateBeats,
   findMinimumStimulus,
   DEFAULT_MS_PARAMS,
-  DEFAULT_S1S2_PARAMS
+  DEFAULT_S1S2_PARAMS,
+  classifyCellBeats,
+  runCellRequest,
+  CellSimulationRequest
 } from '../MitchellSchaefferModel';
-import { detectBeats } from '../measurements';
+import { classifyBeats, detectBeats, isStimulusResponse } from '../measurements';
 
 const apdOf = (name: string) => calculateAPD(applyStimulus({ ...MS_CELL_PRESETS[name], dt: 0.01 }, 1, 1, 5, 600));
 
@@ -71,5 +74,44 @@ describe('Beat measurements', () => {
     expect(beats[0].activation).toBeCloseTo(1.5, 5);
     expect(beats[0].apd).toBeCloseTo(3 + 2 / 3 - 1.5, 5);
     expect(detectBeats([0, 0.8, 0.9], [0, 1, 2])[0].apd).toBeNull();
+  });
+});
+
+describe('Stimulus responses (shared rule)', () => {
+  const s2Request = (s2Start: number): CellSimulationRequest => ({
+    params: DEFAULT_MS_PARAMS,
+    timeSpan: 500,
+    stimulusFn: { amplitude: 1, duration: 1, start: 5, s2Enabled: true, s2Amplitude: 1, s2Duration: 1, s2Start: s2Start }
+  });
+  const classify = (s2Start: number) => {
+    const req = s2Request(s2Start);
+    return classifyCellBeats(runCellRequest(req), req);
+  };
+
+  test('an S2 just after repolarization only gives a stimulus response, not a beat', () => {
+    const beats = classify(180);
+    expect(beats).toHaveLength(2);
+    expect(beats[0].stimulusResponse).toBe(false);
+    expect(beats[1].stimulusResponse).toBe(true);
+  });
+
+  test('a later S2 captures: a real (shorter) premature beat', () => {
+    const beats = classify(250);
+    expect(beats).toHaveLength(2);
+    expect(beats[1].stimulusResponse).toBe(false);
+  });
+
+  test('an S2 during the action potential gives no second response at all', () => {
+    expect(classify(100)).toHaveLength(1);
+  });
+
+  test('the rule: during or just after a stimulus, and shorter than half the first APD', () => {
+    const w = [{ startTime: 100, endTime: 101 }];
+    expect(isStimulusResponse(100.5, 40, 160, w)).toBe(true);
+    expect(isStimulusResponse(100.5, 90, 160, w)).toBe(false); // long enough: a beat
+    expect(isStimulusResponse(150, 40, 160, w)).toBe(false); // not during a stimulus
+    expect(isStimulusResponse(100.5, null, 160, w)).toBe(false); // not repolarized: cannot tell
+    // the first beat is the reference and never a stimulus response
+    expect(classifyBeats([{ activation: 100.5, apd: 20 }], w, 160)[0].stimulusResponse).toBe(false);
   });
 });

@@ -133,8 +133,13 @@ export const tissueEducation = {
 export const tissueModuleQuizQuestions: QuizQuestion[] = [
   {
     question: "You raise the diffusion coefficient D from 0.5 to 2 (four times higher). Roughly how does the conduction velocity change?",
-    options: ["About twice as fast", "About four times as fast", "About sixteen times as fast", "It does not change"],
-    correctIndex: 0,
+    options: [
+      "About four times as fast",
+      "About sixteen times as fast",
+      "About twice as fast",
+      "It does not change"
+    ],
+    correctIndex: 2,
     explanation: "In a reaction-diffusion model, CV grows roughly with the square root of D. Four times D gives about twice the CV. Compare the activation time at the right edge for both values.",
     difficulty: "basic" as const
   },
@@ -153,30 +158,35 @@ export const tissueModuleQuizQuestions: QuizQuestion[] = [
   {
     question: "A planar wave meets a circular non-conducting obstacle. What happens?",
     options: [
-      "The wave splits, travels around both sides and joins again behind the obstacle",
       "The wave stops at the obstacle",
       "The obstacle starts a new wave",
-      "The wave passes through the obstacle with a delay"
+      "The wave passes through the obstacle with a delay",
+      "The wave splits, travels around both sides and joins again behind the obstacle"
     ],
-    correctIndex: 0,
+    correctIndex: 3,
     explanation: "Cells inside the obstacle do not conduct, so the wave must go around it. The two halves meet behind it, and the tissue there is activated later. Look at the activation-time map with the obstacle enabled.",
     difficulty: "intermediate" as const
   },
   {
     question: "A wave spreading from a small S2 site moves more slowly at first than a planar wave. Why?",
     options: [
-      "Each excited cell on a convex front must excite more resting neighbours (source-sink mismatch)",
       "S2 is always weaker than S1",
+      "Each excited cell on a convex front must excite more resting neighbours (source-sink mismatch)",
       "The tissue in the centre has a lower D",
       "Small stimuli give a shorter APD"
     ],
-    correctIndex: 0,
+    correctIndex: 1,
     explanation: "On a convex front, a small group of excited cells (source) must depolarize a larger number of resting cells (sink). This slows the front until it becomes flatter. If the source is too small, the wave fails.",
     difficulty: "intermediate" as const
   },
   {
     question: "You enable the repolarization gradient with τ_close lower on the left than on the right. Where is the APD longest?",
-    options: ["On the right", "On the left", "In the middle", "The APD is the same everywhere"],
+    options: [
+      "On the right",
+      "On the left",
+      "In the middle",
+      "The APD is the same everywhere"
+    ],
     correctIndex: 0,
     explanation: "APD scales with τ_close, so the side with the larger τ_close has the longer APD. Coupling between cells smooths the gradient a little. Check it in the APD map.",
     difficulty: "intermediate" as const
@@ -184,12 +194,12 @@ export const tissueModuleQuizQuestions: QuizQuestion[] = [
   {
     question: "In the reaction-diffusion equation, what does the term D∇²v represent?",
     options: [
-      "Current flowing between neighbouring cells through gap junctions",
       "The action potential of each single cell",
       "The external stimulus current",
+      "Current flowing between neighbouring cells through gap junctions",
       "The membrane capacitance"
     ],
-    correctIndex: 0,
+    correctIndex: 2,
     explanation: "D∇²v is the net current that a cell receives from its neighbours. It depends on the voltage differences with those neighbours. In real tissue this current flows through gap junctions.",
     difficulty: "advanced" as const
   }

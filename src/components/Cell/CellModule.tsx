@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
-  MsCellParams,
-  calculateBeats,
   calculateMaxUpstrokeVelocity,
+  cellStimulusWindows,
+  classifyCellBeats,
   findMinimumStimulus
 } from '../../models/MitchellSchaefferModel';
+import { ClassifiedBeat, STIMULUS_RESPONSE_DELAY } from '../../models/measurements';
 import { RootState } from '../../store';
 import {
   updateParameters,
@@ -19,6 +20,7 @@ import {
 import ActionPotentialPlot from './ActionPotentialPlot';
 import { useCellSimulation, SimulationStatus } from '../../hooks/useSimulation';
 import SimulationProgress from '../common/SimulationProgress';
+import PreviousRunNotice, { previousRunClass } from '../common/PreviousRunNotice';
 import EducationalPanel from '../Shared/EducationalPanel';
 import SelfAssessmentQuiz from '../Shared/SelfAssessmentQuiz';
 import CellModelControls from '../Shared/CellModelControls';
@@ -32,14 +34,30 @@ import {
   s2StimulusTooltips
 } from '../../data/cellEducation';
 
+/** What S2 did in the run shown. */
+function s2Verdict(beats: ClassifiedBeat[], s2Start: number, s2End: number): string {
+  const response = beats.find((b, i) => i > 0 && b.activation >= s2Start && b.activation <= s2End + STIMULUS_RESPONSE_DELAY);
+  if (!response) {
+    return 'S2 did not capture: v did not rise through 0.5 (the cell was still in its action potential, or S2 was too weak).';
+  }
+  const apd = response.apd === null ? null : response.apd.toFixed(1);
+  if (response.stimulusResponse) {
+    const first = beats[0].apd;
+    return (
+      `S2 did not capture (stimulus response only): the S2 current pushed v over 0.5, but v fell back after ${apd} ms, ` +
+      `less than half the first APD${first !== null ? ` (${first.toFixed(1)} ms)` : ''}. ` +
+      'The cell had not recovered enough to fire a full action potential.'
+    );
+  }
+  return `S2 captured: a premature action potential with APD ${apd === null ? 'not complete by the end of the run' : `${apd} ms`}.`;
+}
+
 const CellModule: React.FC = () => {
   const dispatch = useDispatch();
   const cellState = useSelector((state: RootState) => state.cell);
-  const { params, stimulus, results, comparisonResults, showComparison } = cellState;
+  const { params, stimulus, results, resultsRequest, comparisonResults, showComparison } = cellState;
 
   const [highlightPhases, setHighlightPhases] = useState(true);
-  // Model parameters of the run shown, for the stimulus threshold
-  const [runParams, setRunParams] = useState<MsCellParams | null>(null);
 
   const {
     status,
@@ -47,30 +65,38 @@ const CellModule: React.FC = () => {
     error,
     estimatedTimeRemaining,
     results: simulationResults,
+    resultsRequest: simulationRequest,
     runSimulation,
     cancelSimulation
   } = useCellSimulation();
+  const running = status === SimulationStatus.RUNNING;
 
+  // Results and their request go to the store together, so the display always describes the run shown
   useEffect(() => {
-    if (status === SimulationStatus.COMPLETED && simulationResults) {
-      dispatch(setResults(simulationResults));
+    if (status === SimulationStatus.COMPLETED && simulationResults && simulationRequest) {
+      dispatch(setResults({ results: simulationResults, request: simulationRequest }));
     }
-  }, [status, simulationResults, dispatch]);
+  }, [status, simulationResults, simulationRequest, dispatch]);
 
   const metrics = useMemo(() => {
-    if (!results) return null;
+    if (!results || !resultsRequest) return null;
+    const beats = classifyCellBeats(results, resultsRequest);
+    const s2Window = resultsRequest.stimulusFn?.s2Enabled ? cellStimulusWindows(resultsRequest)[1] : null;
     return {
-      beats: calculateBeats(results),
+      beats,
+      s2: s2Window ? s2Verdict(beats, s2Window.startTime, s2Window.endTime) : null,
       maxUpstrokeVelocity: calculateMaxUpstrokeVelocity(results)
     };
-  }, [results]);
+  }, [results, resultsRequest]);
 
-  // Smallest 1 ms stimulus that fires an action potential with the parameters of the last run
-  const threshold = useMemo(() => (runParams ? findMinimumStimulus(runParams, 1.0) : null), [runParams]);
+  // Smallest 1 ms stimulus that fires an action potential with the parameters of the run shown
+  const threshold = useMemo(() => {
+    if (!resultsRequest) return null;
+    const { dt, ...cellParams } = resultsRequest.params;
+    return findMinimumStimulus(cellParams, 1.0);
+  }, [resultsRequest]);
 
   const runCurrentSimulation = () => {
-    const { dt, ...cellParams } = params;
-    setRunParams(cellParams);
     runSimulation(buildCellRequest(cellState));
   };
 
@@ -308,6 +334,8 @@ const CellModule: React.FC = () => {
           {results && metrics && (
             <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
               <h3 className="text-lg font-semibold mb-4">Action potential measurements</h3>
+              <PreviousRunNotice running={running} />
+              <div className={previousRunClass(running)}>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="bg-gray-50 p-3 rounded">
@@ -345,8 +373,10 @@ const CellModule: React.FC = () => {
                   </thead>
                   <tbody>
                     {metrics.beats.map((b, i) => (
-                      <tr key={i}>
-                        <td className="pr-6">{i + 1}</td>
+                      <tr key={i} className={b.stimulusResponse ? 'text-gray-500' : ''}>
+                        <td className="pr-6">
+                          {b.stimulusResponse ? 'stimulus response (not a beat)' : metrics.beats.slice(0, i + 1).filter((x) => !x.stimulusResponse).length}
+                        </td>
                         <td className="pr-6">{b.activation.toFixed(1)}</td>
                         <td className="pr-6">{b.apd === null ? 'not repolarized by the end' : b.apd.toFixed(1)}</td>
                       </tr>
@@ -354,11 +384,8 @@ const CellModule: React.FC = () => {
                   </tbody>
                 </table>
               )}
-              {stimulus.s2Enabled && metrics.beats.length === 1 && (
-                <p className="text-sm text-gray-600 mt-3">
-                  S2 did not start a second action potential (the cell was still refractory, or S2 was too weak).
-                </p>
-              )}
+              {metrics.s2 && <p className="text-sm text-gray-700 mt-3">{metrics.s2}</p>}
+              </div>
             </div>
           )}
 

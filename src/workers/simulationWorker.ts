@@ -28,14 +28,17 @@ function send(type: 'start' | 'progress' | 'result' | 'error', payload?: unknown
   }
 }
 
-/** Progress reporter that maps 0-100 onto [from, to] and sends at most every 2%. */
+/** Progress reporter that maps 0-100 onto [from, to]; sends only on a change of >= 1 %, at most every 100 ms. */
 function progressReporter(from: number, to: number) {
   let last = -Infinity;
+  let lastTime = -Infinity;
   return (percent: number) => {
     const p = Math.round(from + ((to - from) * percent) / 100);
-    if (p - last >= 2 || percent >= 100) {
+    const now = Date.now();
+    if ((p - last >= 1 && now - lastTime >= 100) || percent >= 100) {
       send('progress', p);
       last = p;
+      lastTime = now;
     }
   };
 }

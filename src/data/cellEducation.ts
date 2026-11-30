@@ -121,15 +121,25 @@ export const actionPotentialEducation = {
 export const cellModuleQuizQuestions: QuizQuestion[] = [
   {
     question: "Which parameter mainly sets the speed of the upstroke?",
-    options: ["τ_in", "τ_out", "τ_open", "v_gate"],
-    correctIndex: 0,
+    options: [
+      "τ_out",
+      "τ_in",
+      "τ_open",
+      "v_gate"
+    ],
+    correctIndex: 1,
     explanation: "The inward current J_in is divided by τ_in. A smaller τ_in gives a larger inward current and a steeper upstroke. Try τ_in at its lowest and highest value and compare the upstroke.",
     difficulty: "basic" as const
   },
   {
     question: "You double τ_close (for example from 80 to 160 ms) and keep the other parameters. What happens to the APD?",
-    options: ["It almost doubles", "It increases by about 10%", "It does not change", "It decreases"],
-    correctIndex: 0,
+    options: [
+      "It increases by about 10%",
+      "It does not change",
+      "It decreases",
+      "It almost doubles"
+    ],
+    correctIndex: 3,
     explanation: "APD ≈ τ_close · ln(τ_out / (4·τ_in)), so the APD scales roughly in proportion to τ_close. The h gate closes more slowly, so the inward current holds up the plateau for longer.",
     difficulty: "basic" as const
   },
@@ -147,32 +157,37 @@ export const cellModuleQuizQuestions: QuizQuestion[] = [
   },
   {
     question: "Which parameter sets how fast the cell recovers after an action potential, so that a premature S2 can capture again?",
-    options: ["τ_open", "τ_in", "v_gate", "S2 duration"],
-    correctIndex: 0,
+    options: [
+      "τ_in",
+      "v_gate",
+      "τ_open",
+      "S2 duration"
+    ],
+    correctIndex: 2,
     explanation: "τ_open is the time constant of recovery of the gate h after repolarization. With a larger τ_open, S2 needs a longer interval to capture, and at a given interval it gives a shorter action potential. Use an S2 amplitude close to the threshold: a very strong S2 pushes v up by itself.",
     difficulty: "intermediate" as const
   },
   {
     question: "What does v_gate do in the Mitchell-Schaeffer model?",
     options: [
-      "It sets the voltage at which the gate h switches from recovering to closing",
       "It sets the excitation threshold",
       "It sets the peak voltage of the action potential",
-      "It sets the resting potential"
+      "It sets the resting potential",
+      "It sets the voltage at which the gate h switches from recovering to closing"
     ],
-    correctIndex: 0,
+    correctIndex: 3,
     explanation: "Above v_gate, h closes with τ_close; below it, h recovers with τ_open. It is not the excitation threshold: a resting cell is excited once v exceeds roughly τ_in/τ_out (about 0.05 with default values).",
     difficulty: "intermediate" as const
   },
   {
     question: "Class III drugs block K+ channels. Which change in the model is the closest analogue, and what does it do?",
     options: [
-      "Increase τ_out: less outward current, longer APD",
       "Increase τ_in: slower upstroke",
+      "Increase τ_out: less outward current, longer APD",
       "Decrease τ_open: faster recovery",
       "Decrease τ_out: shorter APD"
     ],
-    correctIndex: 0,
+    correctIndex: 1,
     explanation: "J_out = −v/τ_out stands for the outward K+ currents, so less K+ current means a larger τ_out. The APD lengthens, though only with the logarithm of τ_out. The model has no separate K+ channels, so this is an analogue, not a drug model.",
     difficulty: "advanced" as const
   }

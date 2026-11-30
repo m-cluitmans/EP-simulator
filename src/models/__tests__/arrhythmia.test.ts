@@ -1,5 +1,5 @@
-import { ArrhythmiaSimulationParams, generateFibrosis, simulateArrhythmia } from '../ArrhythmiaModel';
-import { DEFAULT_TISSUE_PARAMS, maskFraction } from '../TissueModel';
+import { ArrhythmiaSimulationParams, analyzeReentry, analyzeS2, generateFibrosis, simulateArrhythmia } from '../ArrhythmiaModel';
+import { DEFAULT_TISSUE_PARAMS, TissueSimulationResults, maskFraction } from '../TissueModel';
 import { initialS1S2Protocol, DEFAULT_COUPLING_INTERVAL } from '../../store/slices/arrhythmiaSlice';
 
 /** The Reentry preset as the slice sets it up, with optional overrides. */
@@ -38,6 +38,7 @@ describe('Arrhythmia: reentry and block detection', () => {
     expect(r.reentryDetected).toBe(true);
     expect(r.reentry.cellCount).toBeGreaterThan(5000);
     expect(r.reentryLocations.length).toBeGreaterThan(0);
+    expect(r.expectedActivations).toBe(2);
   });
 
   test('a too-early S2 (300 ms) falls in refractory tissue: no capture, no reentry, no block', () => {
@@ -45,6 +46,8 @@ describe('Arrhythmia: reentry and block detection', () => {
     expect(r.s2.outcome).toBe('no-capture');
     expect(r.reentryDetected).toBe(false);
     expect(r.blockDetected).toBe(false);
+    // An S2 that did not capture explains no activation
+    expect(r.expectedActivations).toBe(1);
   });
 
   test('a late S2 (500 ms) conducts in all directions: no block, no reentry', () => {
@@ -97,5 +100,53 @@ describe('Fibrosis generation', () => {
     const a = generateFibrosis(50, 50, 'patchy', 0.2, 7);
     const b = generateFibrosis(50, 50, 'patchy', 0.2, 7);
     expect(Array.from(a)).toEqual(Array.from(b));
+  });
+});
+
+/**
+ * A small synthetic result: every conducting cell has the given activation times
+ * (APD 150 ms each), and no stimulus near any cell after t = 10 ms.
+ */
+function syntheticResults(rows: number, cols: number, acts: (c: number) => number[], blocked: (c: number) => boolean = () => false): TissueSimulationResults {
+  const n = rows * cols;
+  const offsets = new Int32Array(n + 1);
+  const activations: number[] = [];
+  const nonConducting = new Uint8Array(n);
+  for (let c = 0; c < n; c++) {
+    if (blocked(c)) nonConducting[c] = 1;
+    const list = nonConducting[c] ? [] : acts(c);
+    activations.push(...list);
+    offsets[c + 1] = offsets[c] + list.length;
+  }
+  const near = new Uint8Array(n);
+  for (let c = 0; c < n; c += cols) near[c] = 1; // S1 along the left edge
+  return {
+    rows, cols, dt: 0.05, saveInterval: 5,
+    frames: new Float32Array(0), frameTimes: [], snapshots: [],
+    activationTimes: [], apd: [],
+    nonConducting,
+    stimuli: [{ startTime: 1, endTime: 3, near }],
+    beatOffsets: offsets,
+    beatActivations: Float32Array.from(activations),
+    beatApds: new Float32Array(activations.length).fill(150)
+  };
+}
+
+describe('Arrhythmia analysis details', () => {
+  test('reentry after an S2 that did not capture is found when one activation per cell is expected', () => {
+    // S1 at ~10 ms, then every cell activates again at ~400 ms with no stimulus: reentry after S1 alone
+    const r = syntheticResults(20, 20, (c) => [10 + (c % 20), 400 + (c % 20)]);
+    expect(analyzeReentry(r, 1, 800).detected).toBe(true);
+    // With two expected activations (as if S2 had captured) the same data would hide it
+    expect(analyzeReentry(r, 2, 800).detected).toBe(false);
+  });
+
+  test("S2 given but no side can be judged: outcome 'undetermined', not 'none'", () => {
+    // Everything around the S2 region (rows 5-14, cols 5-14) is non-conducting
+    const inS2 = (c: number) => Math.floor(c / 20) >= 5 && Math.floor(c / 20) < 15 && c % 20 >= 5 && c % 20 < 15;
+    const r = syntheticResults(20, 20, () => [10], (c) => !inS2(c));
+    const a = analyzeS2(r, { row: 5, col: 5, width: 10, height: 10 }, 300, true);
+    expect(a.outcome).toBe('undetermined');
+    expect(analyzeS2(r, { row: 5, col: 5, width: 10, height: 10 }, 300, false).outcome).toBe('none');
   });
 });

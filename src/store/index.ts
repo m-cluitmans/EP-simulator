@@ -24,8 +24,8 @@ export const store = configureStore({
       arrhythmia: state.arrhythmia && { ...state.arrhythmia, results: state.arrhythmia.results ? '<<arrhythmia results>>' : null },
     }),
     actionSanitizer: (action: any) =>
-      action && action.payload && typeof action.payload === 'object' && 'frames' in action.payload
-        ? { ...action, payload: '<<results>>' }
+      action && action.payload && typeof action.payload === 'object' && action.payload.results && 'frames' in action.payload.results
+        ? { ...action, payload: { ...action.payload, results: '<<results>>' } }
         : action,
   },
 });

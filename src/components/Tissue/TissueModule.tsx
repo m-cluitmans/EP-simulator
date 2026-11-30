@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
-  TissueSimulationRequest,
   MAX_DIFFUSION,
   MIN_DIFFUSION,
   DEFAULT_STIMULUS_WIDTH,
@@ -29,6 +28,7 @@ import TissueVisualization from './TissueVisualization';
 import CellTracePanel from '../common/CellTracePanel';
 import { GridOutline } from '../common/GridCanvas';
 import SimulationProgress from '../common/SimulationProgress';
+import PreviousRunNotice, { previousRunClass } from '../common/PreviousRunNotice';
 import EducationalPanel from '../Shared/EducationalPanel';
 import SelfAssessmentQuiz from '../Shared/SelfAssessmentQuiz';
 import CellModelControls from '../Shared/CellModelControls';
@@ -50,6 +50,7 @@ const TissueModule: React.FC = () => {
   const {
     params,
     results,
+    resultsRequest: shownRequest,
     currentTimeIndex,
     visualizationMode,
     simulationDuration,
@@ -62,9 +63,6 @@ const TissueModule: React.FC = () => {
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
   const [isAnimating, setIsAnimating] = useState(false);
   const [fps, setFps] = useState(20);
-  // The request of the run shown (for the stimulus outlines)
-  const [shownRequest, setShownRequest] = useState<TissueSimulationRequest | null>(null);
-  const [lastRequest, setLastRequest] = useState<TissueSimulationRequest | null>(null);
 
   const {
     status,
@@ -72,19 +70,20 @@ const TissueModule: React.FC = () => {
     error,
     estimatedTimeRemaining,
     results: simulationResults,
+    resultsRequest: simulationRequest,
     runSimulation,
     cancelSimulation
   } = useTissueSimulation();
   const running = status === SimulationStatus.RUNNING;
 
+  // Results and their request go to the store together, so outlines and measurements
+  // describe the run shown (also after switching tabs), not the current settings
   useEffect(() => {
-    if (status === SimulationStatus.COMPLETED && simulationResults) {
-      dispatch(setTissueResults(simulationResults));
-      dispatch(setCurrentTimeIndex(0));
-      setShownRequest(lastRequest);
+    if (status === SimulationStatus.COMPLETED && simulationResults && simulationRequest) {
+      dispatch(setTissueResults({ results: simulationResults, request: simulationRequest }));
       setSelectedCell(null);
     }
-  }, [status, simulationResults, lastRequest, dispatch]);
+  }, [status, simulationResults, simulationRequest, dispatch]);
 
   const frameCount = results ? results.frameTimes.length : 0;
   useFramePlayer(
@@ -97,9 +96,7 @@ const TissueModule: React.FC = () => {
 
   const runTissueSimulation = () => {
     setIsAnimating(false);
-    const request = buildTissueRequest(tissueState);
-    setLastRequest(request);
-    runSimulation(request);
+    runSimulation(buildTissueRequest(tissueState));
   };
 
   // Keep positions inside the grid when its size changes
@@ -122,16 +119,17 @@ const TissueModule: React.FC = () => {
   const resetAll = () => {
     setIsAnimating(false);
     setSelectedCell(null);
-    setShownRequest(null);
     cancelSimulation();
     dispatch(resetTissueState());
   };
 
   const outlines = useMemo<GridOutline[]>(() => {
     if (!shownRequest || !results) return [];
-    const list: GridOutline[] = [
-      { row: 0, col: 0, width: DEFAULT_STIMULUS_WIDTH, height: results.rows, color: '#1d4ed8', label: 'S1' }
-    ];
+    const list: GridOutline[] = [];
+    if (shownRequest.stimulusType !== 'none') {
+      const width = shownRequest.stimulusParams?.width ?? DEFAULT_STIMULUS_WIDTH;
+      list.push({ row: 0, col: 0, width, height: results.rows, color: '#1d4ed8', label: 'S1' });
+    }
     const sp = shownRequest.stimulusParams;
     if (shownRequest.stimulusType === 's1s2' && sp && sp.s2Row !== undefined && sp.s2Col !== undefined && sp.s2Size !== undefined) {
       const half = Math.floor(sp.s2Size / 2);
@@ -236,6 +234,7 @@ const TissueModule: React.FC = () => {
               params={params}
               tips={cellParameterTooltips}
               onChange={(update) => dispatch(updateTissueParameters(update))}
+              locked={gradient.enabled ? { tau_close: 'Set by the repolarization gradient (left to right) while it is on.' } : undefined}
             />
           </div>
 
@@ -456,7 +455,7 @@ const TissueModule: React.FC = () => {
                 </div>
                 {gradient.enabled && (
                   <div className="ml-6 space-y-3">
-                    <p className="text-xs text-gray-600">Replaces the τ_close of the cell model.</p>
+                    <p className="text-xs text-gray-600">Replaces the τ_close of the cell model (that slider is off while the gradient is on).</p>
                     <Slider
                       id="gradient-left"
                       label="τ_close at the left edge"
@@ -532,6 +531,8 @@ const TissueModule: React.FC = () => {
                 ))}
               </div>
             </div>
+            {results && <PreviousRunNotice running={running} />}
+            <div className={previousRunClass(running)}>
 
             {results && visualizationMode === VisualizationMode.VOLTAGE && (
               <div className="mb-3">
@@ -597,19 +598,24 @@ const TissueModule: React.FC = () => {
                 <p className="text-gray-500">Run a simulation to see tissue activity</p>
               </div>
             )}
+            </div>
           </div>
 
           {selectedCell && results && (
             <div className="bg-white p-4 rounded-lg shadow mb-6">
               <h3 className="text-lg font-semibold mb-2">Action potential of the selected cell</h3>
-              <CellTracePanel results={results} row={selectedCell.row} col={selectedCell.col} tip={tissueMeasurementTooltips.apd} />
+              <PreviousRunNotice running={running} />
+              <div className={previousRunClass(running)}>
+                <CellTracePanel results={results} row={selectedCell.row} col={selectedCell.col} tip={tissueMeasurementTooltips.apd} />
+              </div>
             </div>
           )}
 
           {results && metrics && (
             <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
               <h3 className="text-lg font-semibold mb-4">Propagation measurements</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <PreviousRunNotice running={running} />
+              <div className={`grid grid-cols-1 sm:grid-cols-3 gap-4 ${previousRunClass(running)}`}>
                 <div className="bg-gray-50 p-3 rounded">
                   <TipLabel tip={tissueMeasurementTooltips.activationTime} className="text-sm text-gray-500">
                     Latest first activation

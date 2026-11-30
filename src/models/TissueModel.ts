@@ -21,11 +21,15 @@ import { MsParams, DEFAULT_MS_PARAMS } from './MitchellSchaefferModel';
 import {
   ACTIVATION_THRESHOLD,
   REPOLARIZATION_THRESHOLD,
-  Beat,
+  ClassifiedBeat,
   GridBeats,
   GridBeatTracker,
-  beatsOfCell
+  StimulusWindow,
+  STIMULUS_RESPONSE_DISTANCE,
+  beatsOfCell,
+  classifyBeats
 } from './measurements';
+import { SIMD_KERNEL_BYTES } from './simdKernel';
 
 /** Fixed time step (ms) for all tissue and arrhythmia simulations. */
 export const TISSUE_DT = 0.05;
@@ -84,6 +88,17 @@ export interface TissueSimulationResults extends GridBeats {
   apd: number[][];
   /** 1 = non-conducting (obstacle or fibrosis), length rows * cols. */
   nonConducting: Uint8Array;
+  /** The stimuli that were applied (for telling stimulus responses from beats). */
+  stimuli: AppliedStimulus[];
+}
+
+/**
+ * A stimulus as applied: when it was on, and which cells were close enough to it
+ * (the stimulated cells plus STIMULUS_RESPONSE_DISTANCE) for a stimulus response.
+ */
+export interface AppliedStimulus extends StimulusWindow {
+  /** 1 = within STIMULUS_RESPONSE_DISTANCE cells of a stimulated cell; length rows * cols. */
+  near: Uint8Array;
 }
 
 /** A rectangular or arbitrary set of cells receiving a current pulse. */
@@ -105,6 +120,8 @@ export interface TissueRunConfig {
   saveInterval?: number;
   /** Override the time step (ms). Only for numerical checks; the app always uses TISSUE_DT. */
   dtOverride?: number;
+  /** Use the WebAssembly SIMD kernel when the platform has it (default true). Same results either way. */
+  useSimd?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -172,28 +189,13 @@ export function runTissue(config: TissueRunConfig, onProgress?: (percent: number
   const saveInterval = config.saveInterval ?? DEFAULT_SAVE_INTERVAL;
 
   const blocked = config.nonConducting ?? new Uint8Array(n);
+  const mesh = buildMesh(rows, cols, blocked);
+  const consts = new StepConstants(D, dt, tau_in, tau_out, tau_open, v_gate);
+  const solver = createSolver(n, cols, mesh, consts, config.useSimd ?? true);
 
-  // Neighbour table with no-flux built in: a missing or non-conducting neighbour points to the cell itself.
-  const nb = new Int32Array(4 * n);
-  for (let i = 0; i < rows; i++) {
-    for (let j = 0; j < cols; j++) {
-      const c = i * cols + j;
-      const up = i > 0 && !blocked[c - cols] ? c - cols : c;
-      const down = i < rows - 1 && !blocked[c + cols] ? c + cols : c;
-      const left = j > 0 && !blocked[c - 1] ? c - 1 : c;
-      const right = j < cols - 1 && !blocked[c + 1] ? c + 1 : c;
-      nb[4 * c] = up;
-      nb[4 * c + 1] = down;
-      nb[4 * c + 2] = left;
-      nb[4 * c + 3] = right;
-    }
-  }
-
-  // Per-cell tau_close (only when a gradient is requested)
-  let invTauClose: Float64Array | null = null;
-  const uniformInvTauClose = 1 / params.tau_close;
+  // Per-cell 1/tau_close (uniform unless a gradient is requested)
+  const invTauClose = solver.invTauClose;
   if (config.tauCloseGradient) {
-    invTauClose = new Float64Array(n);
     const { left, right } = config.tauCloseGradient;
     for (let i = 0; i < rows; i++) {
       for (let j = 0; j < cols; j++) {
@@ -201,11 +203,15 @@ export function runTissue(config: TissueRunConfig, onProgress?: (percent: number
         invTauClose[i * cols + j] = 1 / (left + pos * (right - left));
       }
     }
+  } else {
+    invTauClose.fill(1 / params.tau_close);
   }
 
-  let v = new Float64Array(n);
-  let vNext = new Float64Array(n);
-  const h = new Float64Array(n);
+  // Non-conducting cells are never updated: they stay at v = 0, h = 0 in both buffers.
+  let v = solver.vA;
+  let vNext = solver.vB;
+  let aToB = true;
+  const h = solver.h;
   for (let c = 0; c < n; c++) h[c] = blocked[c] ? 0 : 1;
 
   // Stimuli as step ranges
@@ -217,8 +223,8 @@ export function runTissue(config: TissueRunConfig, onProgress?: (percent: number
       amplitude: s.amplitude,
       cells: s.cells.filter((c) => c >= 0 && c < n && !blocked[c])
     }));
-  const istim = new Float64Array(n);
-  let activeKey = '';
+  const istim = solver.istim;
+  let activeSet = 0; // bit s is set while stimulus s is on
 
   const nSteps = Math.max(1, Math.round(config.duration / dt));
   const saveEvery = Math.max(1, Math.round(saveInterval / dt));
@@ -231,35 +237,43 @@ export function runTissue(config: TissueRunConfig, onProgress?: (percent: number
   const tracker = new GridBeatTracker(n);
   const progressEvery = Math.max(1, Math.floor(nSteps / 100));
 
-  for (let k = 0; k < nSteps; k++) {
-    // Update the stimulus current when the set of active stimuli changes
-    let key = '';
+  for (let step = 0; step < nSteps; step++) {
+    // Rebuild the stimulus current only when the set of active stimuli changes
+    let set = 0;
     for (let s = 0; s < stimuli.length; s++) {
-      if (k >= stimuli[s].kStart && k < stimuli[s].kEnd) key += s + ',';
+      if (step >= stimuli[s].kStart && step < stimuli[s].kEnd) set |= 1 << s;
     }
-    if (key !== activeKey) {
+    if (set !== activeSet) {
       istim.fill(0);
       for (let s = 0; s < stimuli.length; s++) {
-        const st = stimuli[s];
-        if (k >= st.kStart && k < st.kEnd) {
+        if (set & (1 << s)) {
+          const st = stimuli[s];
           for (let q = 0; q < st.cells.length; q++) istim[st.cells[q]] += st.amplitude;
         }
       }
-      activeKey = key;
+      activeSet = set;
     }
 
-    stepCells(v, vNext, h, nb, blocked, istim, invTauClose, uniformInvTauClose, D, dt, tau_in, tau_out, tau_open, v_gate, tracker, (k + 1) * dt);
+    const tNew = (step + 1) * dt;
+    solver.stepRuns(aToB);
+    stepIrregular(v, vNext, h, istim, invTauClose, mesh.irregular, mesh.nb, consts);
+    if (solver.crossings) {
+      tracker.checkCells(v, vNext, tNew, dt, solver.events, solver.crossings(aToB));
+    } else {
+      tracker.scan(v, vNext, tNew, dt);
+    }
 
     const tmp = v;
     v = vNext;
     vNext = tmp;
+    aToB = !aToB;
 
-    if ((k + 1) % saveEvery === 0) {
+    if ((step + 1) % saveEvery === 0) {
       frames.set(v, frameIndex * n);
-      frameTimes.push((k + 1) * dt);
+      frameTimes.push(tNew);
       frameIndex++;
     }
-    if (onProgress && (k % progressEvery === 0)) onProgress((100 * k) / nSteps);
+    if (onProgress && (step % progressEvery === 0)) onProgress((100 * step) / nSteps);
   }
   if (onProgress) onProgress(100);
 
@@ -296,27 +310,255 @@ export function runTissue(config: TissueRunConfig, onProgress?: (percent: number
     activationTimes,
     apd,
     nonConducting: blocked,
+    stimuli: stimuli.map((st) => ({
+      startTime: st.kStart * dt,
+      endTime: st.kEnd * dt,
+      near: nearMask(st.cells, rows, cols, STIMULUS_RESPONSE_DISTANCE)
+    })),
     ...beats
   };
 }
 
-/** One forward Euler step for all cells (kept as a separate function so V8 optimizes it well). */
-function stepCells(
-  v: Float64Array, vNext: Float64Array, h: Float64Array, nb: Int32Array, blocked: Uint8Array,
-  istim: Float64Array, invTauClose: Float64Array | null, uniformInvTauClose: number,
-  D: number, dt: number, tau_in: number, tau_out: number, tau_open: number, v_gate: number,
-  tracker: GridBeatTracker, tNew: number
-): void {
-  const inBeat = tracker.inBeat;
-  const n = v.length;
-  const invTauIn = 1 / tau_in;
-  const invTauOut = 1 / tau_out;
-  const invTauOpen = 1 / tau_open;
-  for (let c = 0; c < n; c++) {
-    if (blocked[c]) {
-      vNext[c] = 0;
-      continue;
+/** Cells within `distance` (square neighbourhood) of any of the given cells. */
+function nearMask(cells: number[], rows: number, cols: number, distance: number): Uint8Array {
+  const mask = new Uint8Array(rows * cols);
+  for (const c of cells) {
+    const i = Math.floor(c / cols);
+    const j = c % cols;
+    for (let a = Math.max(0, i - distance); a <= Math.min(rows - 1, i + distance); a++) {
+      for (let b = Math.max(0, j - distance); b <= Math.min(cols - 1, j + distance); b++) mask[a * cols + b] = 1;
     }
+  }
+  return mask;
+}
+
+/**
+ * Grid layout for the solver. A conducting cell whose four neighbours all exist
+ * and conduct is "regular": regular cells are stored as runs of consecutive
+ * indices and use direct neighbour indices. All other conducting cells (grid
+ * edge, next to non-conducting tissue) are "irregular" and use the neighbour
+ * table, in which a missing or non-conducting neighbour points to the cell
+ * itself (no-flux). Non-conducting cells are in neither list.
+ */
+interface Mesh {
+  runStart: Int32Array;
+  runEnd: Int32Array;
+  irregular: Int32Array;
+  nb: Int32Array;
+}
+
+function buildMesh(rows: number, cols: number, blocked: Uint8Array): Mesh {
+  const n = rows * cols;
+  const nb = new Int32Array(4 * n);
+  const starts: number[] = [];
+  const ends: number[] = [];
+  const irregular: number[] = [];
+  for (let i = 0; i < rows; i++) {
+    let runOpen = -1;
+    for (let j = 0; j < cols; j++) {
+      const c = i * cols + j;
+      let regular = false;
+      if (!blocked[c]) {
+        const hasUp = i > 0 && !blocked[c - cols];
+        const hasDown = i < rows - 1 && !blocked[c + cols];
+        const hasLeft = j > 0 && !blocked[c - 1];
+        const hasRight = j < cols - 1 && !blocked[c + 1];
+        nb[4 * c] = hasUp ? c - cols : c;
+        nb[4 * c + 1] = hasDown ? c + cols : c;
+        nb[4 * c + 2] = hasLeft ? c - 1 : c;
+        nb[4 * c + 3] = hasRight ? c + 1 : c;
+        regular = hasUp && hasDown && hasLeft && hasRight;
+        if (!regular) irregular.push(c);
+      }
+      if (regular && runOpen < 0) runOpen = c;
+      if (!regular && runOpen >= 0) {
+        starts.push(runOpen);
+        ends.push(c);
+        runOpen = -1;
+      }
+    }
+    if (runOpen >= 0) {
+      starts.push(runOpen);
+      ends.push(i * cols + cols);
+    }
+  }
+  return { runStart: Int32Array.from(starts), runEnd: Int32Array.from(ends), irregular: Int32Array.from(irregular), nb };
+}
+
+/** Constants of the forward Euler step (computed once per run). */
+class StepConstants {
+  readonly D: number;
+  readonly dt: number;
+  readonly invTauIn: number;
+  readonly invTauOut: number;
+  readonly invTauOpen: number;
+  readonly vGate: number;
+  constructor(D: number, dt: number, tau_in: number, tau_out: number, tau_open: number, vGate: number) {
+    this.D = D;
+    this.dt = dt;
+    this.invTauIn = 1 / tau_in;
+    this.invTauOut = 1 / tau_out;
+    this.invTauOpen = 1 / tau_open;
+    this.vGate = vGate;
+  }
+}
+
+/**
+ * The solver's arrays and its update of the regular runs. With WebAssembly SIMD
+ * available the arrays live in WebAssembly memory and the runs are updated by
+ * the module in simdKernel.ts (two cells per instruction, the same operations in
+ * the same order as stepRuns below, so bit-for-bit the same results). Otherwise
+ * plain typed arrays and the JavaScript stepRuns are used.
+ */
+interface Solver {
+  vA: Float64Array;
+  vB: Float64Array;
+  h: Float64Array;
+  istim: Float64Array;
+  invTauClose: Float64Array;
+  /** Update the regular runs from vA into vB (aToB) or from vB into vA. */
+  stepRuns: (aToB: boolean) => void;
+  /**
+   * SIMD pre-filter for beat detection: writes the cells that may have crossed 0.5
+   * up or 0.1 down during the last step into `events` and returns their number.
+   * null: use GridBeatTracker.scan instead.
+   */
+  crossings: ((aToB: boolean) => number) | null;
+  events: Int32Array;
+}
+
+let simdModule: WebAssembly.Module | null | undefined;
+
+/** The compiled SIMD kernel, or null when this platform cannot run it. */
+function getSimdModule(): WebAssembly.Module | null {
+  if (simdModule === undefined) {
+    try {
+      simdModule = typeof WebAssembly !== 'undefined' && WebAssembly.validate(SIMD_KERNEL_BYTES)
+        ? new WebAssembly.Module(SIMD_KERNEL_BYTES)
+        : null;
+    } catch {
+      simdModule = null;
+    }
+  }
+  return simdModule;
+}
+
+/** True when this platform runs the WebAssembly SIMD kernel (otherwise the JavaScript kernel is used). */
+export function simdKernelAvailable(): boolean {
+  return getSimdModule() !== null;
+}
+
+type SimdCrossings = (oldOff: number, newOff: number, n: number, eventsOff: number, act: number, rep: number) => number;
+type SimdStepRuns = (
+  vOff: number, vNextOff: number, hOff: number, istimOff: number, invTauCloseOff: number,
+  runsOff: number, nRuns: number, colsBytes: number,
+  D: number, dt: number, invTauIn: number, invTauOut: number, invTauOpen: number, vGate: number
+) => void;
+
+function createSolver(n: number, cols: number, mesh: Mesh, k: StepConstants, useSimd: boolean): Solver {
+  const wasm = useSimd ? getSimdModule() : null;
+  if (wasm) {
+    try {
+      const nRuns = mesh.runStart.length;
+      const bytes = 5 * 8 * n + 8 * nRuns + 4 * (n + 2);
+      const memory = new WebAssembly.Memory({ initial: Math.ceil(bytes / 65536) + 1 });
+      const exports = new WebAssembly.Instance(wasm, { env: { mem: memory } }).exports;
+      const step = exports.stepRuns as SimdStepRuns;
+      const crossings = exports.crossings as SimdCrossings;
+      const buf = memory.buffer;
+      const [offA, offB, offH, offIs, offItc, offRuns] = [0, 8 * n, 16 * n, 24 * n, 32 * n, 40 * n];
+      const offEvents = offRuns + 8 * nRuns;
+      const runs = new Int32Array(buf, offRuns, 2 * nRuns);
+      for (let r = 0; r < nRuns; r++) {
+        runs[2 * r] = mesh.runStart[r];
+        runs[2 * r + 1] = mesh.runEnd[r];
+      }
+      const colsBytes = 8 * cols;
+      return {
+        vA: new Float64Array(buf, offA, n),
+        vB: new Float64Array(buf, offB, n),
+        h: new Float64Array(buf, offH, n),
+        istim: new Float64Array(buf, offIs, n),
+        invTauClose: new Float64Array(buf, offItc, n),
+        stepRuns: (aToB) => step(
+          aToB ? offA : offB, aToB ? offB : offA, offH, offIs, offItc, offRuns, nRuns, colsBytes,
+          k.D, k.dt, k.invTauIn, k.invTauOut, k.invTauOpen, k.vGate
+        ),
+        crossings: (aToB) => crossings(
+          aToB ? offA : offB, aToB ? offB : offA, n, offEvents, ACTIVATION_THRESHOLD, REPOLARIZATION_THRESHOLD
+        ),
+        events: new Int32Array(buf, offEvents, n + 2)
+      };
+    } catch {
+      // fall through to the JavaScript kernel
+    }
+  }
+  const solver: Solver = {
+    vA: new Float64Array(n),
+    vB: new Float64Array(n),
+    h: new Float64Array(n),
+    istim: new Float64Array(n),
+    invTauClose: new Float64Array(n),
+    stepRuns: (aToB) => stepRuns(
+      aToB ? solver.vA : solver.vB, aToB ? solver.vB : solver.vA, solver.h, solver.istim, solver.invTauClose,
+      mesh.runStart, mesh.runEnd, cols, k
+    ),
+    crossings: null,
+    events: new Int32Array(0)
+  };
+  return solver;
+}
+
+/*
+ * The two step functions below do the same forward Euler update and differ only
+ * in how the Laplacian finds the neighbours (direct indices vs the neighbour table).
+ * For each cell:
+ *   dv = D lap(v) + h v^2 (1 - v) / tau_in - v / tau_out + I_stim;  v += dt dv (clamped to 0..1)
+ *   h += dt (1 - h) / tau_open if v < v_gate, else h -= dt h / tau_close (clamped to 0..1)
+ * Keep both copies (and the SIMD kernel, scripts/build-simd-kernel.js) identical,
+ * operation for operation, so a cell gets bit-for-bit the same result whichever
+ * list it is in and whichever kernel runs. Beat detection runs afterwards in
+ * GridBeatTracker.scan (a separate tight loop is faster than branching here).
+ */
+
+function stepRuns(
+  v: Float64Array, vNext: Float64Array, h: Float64Array, istim: Float64Array, invTauClose: Float64Array,
+  runStart: Int32Array, runEnd: Int32Array, cols: number, k: StepConstants
+): void {
+  const D = k.D;
+  const dt = k.dt;
+  const invTauIn = k.invTauIn;
+  const invTauOut = k.invTauOut;
+  const invTauOpen = k.invTauOpen;
+  const vGate = k.vGate;
+  for (let r = 0; r < runStart.length; r++) {
+    const end = runEnd[r];
+    for (let c = runStart[r]; c < end; c++) {
+      const vc = v[c];
+      const hc = h[c];
+      const lap = v[c - cols] + v[c + cols] + v[c - 1] + v[c + 1] - 4 * vc;
+      const dv = D * lap + hc * vc * vc * (1 - vc) * invTauIn - vc * invTauOut + istim[c];
+      let vn = vc + dt * dv;
+      vn = vn < 0 ? 0 : vn > 1 ? 1 : vn;
+      vNext[c] = vn;
+      const hn = vc < vGate ? hc + dt * (1 - hc) * invTauOpen : hc - dt * hc * invTauClose[c];
+      h[c] = hn < 0 ? 0 : hn > 1 ? 1 : hn;
+    }
+  }
+}
+
+function stepIrregular(
+  v: Float64Array, vNext: Float64Array, h: Float64Array, istim: Float64Array, invTauClose: Float64Array,
+  cells: Int32Array, nb: Int32Array, k: StepConstants
+): void {
+  const D = k.D;
+  const dt = k.dt;
+  const invTauIn = k.invTauIn;
+  const invTauOut = k.invTauOut;
+  const invTauOpen = k.invTauOpen;
+  const vGate = k.vGate;
+  for (let q = 0; q < cells.length; q++) {
+    const c = cells[q];
     const vc = v[c];
     const hc = h[c];
     const b = 4 * c;
@@ -325,15 +567,7 @@ function stepCells(
     let vn = vc + dt * dv;
     vn = vn < 0 ? 0 : vn > 1 ? 1 : vn;
     vNext[c] = vn;
-    // Beat detection on the same pass: v up through 0.5 starts a beat, v down through 0.1 ends it
-    if (inBeat[c] === 0) {
-      if (vc < ACTIVATION_THRESHOLD && vn >= ACTIVATION_THRESHOLD) tracker.activate(c, tNew, dt, vc, vn);
-    } else if (vc > REPOLARIZATION_THRESHOLD && vn <= REPOLARIZATION_THRESHOLD) {
-      tracker.repolarize(c, tNew, dt, vc, vn);
-    }
-    const hn = vc < v_gate
-      ? hc + dt * (1 - hc) * invTauOpen
-      : hc - dt * hc * (invTauClose !== null ? invTauClose[c] : uniformInvTauClose);
+    const hn = vc < vGate ? hc + dt * (1 - hc) * invTauOpen : hc - dt * hc * invTauClose[c];
     h[c] = hn < 0 ? 0 : hn > 1 ? 1 : hn;
   }
 }
@@ -370,9 +604,35 @@ export function cellTrace(results: TissueSimulationResults, row: number, col: nu
   return { time: results.frameTimes.slice(), v };
 }
 
-/** All beats of one cell: activation time and APD per beat (apd null if not repolarized). */
-export function getCellBeats(results: TissueSimulationResults, row: number, col: number): Beat[] {
-  return beatsOfCell(results, row * results.cols + col);
+/** Stimulus windows that can explain a response of cell c (stimuli close enough to it). */
+export function stimulusWindowsOfCell(results: TissueSimulationResults, c: number): StimulusWindow[] {
+  return (results.stimuli ?? []).filter((s) => s.near[c] === 1);
+}
+
+const medianApdCache = new WeakMap<TissueSimulationResults, number | null>();
+
+/** Median first-beat APD over the tissue (ms), or null; the reference for a cell whose first beat did not repolarize. */
+export function medianFirstApd(results: TissueSimulationResults): number | null {
+  if (medianApdCache.has(results)) return medianApdCache.get(results) as number | null;
+  const values: number[] = [];
+  const { beatOffsets, beatApds } = results;
+  for (let c = 0; c + 1 < beatOffsets.length; c++) {
+    if (beatOffsets[c] < beatOffsets[c + 1] && beatApds[beatOffsets[c]] > 0) values.push(beatApds[beatOffsets[c]]);
+  }
+  values.sort((a, b) => a - b);
+  const median = values.length > 0 ? values[Math.floor(values.length / 2)] : null;
+  medianApdCache.set(results, median);
+  return median;
+}
+
+/**
+ * All responses of one cell: activation time and APD per response (apd null if
+ * not repolarized), each marked as a beat or a stimulus response (see
+ * isStimulusResponse in measurements.ts).
+ */
+export function getCellBeats(results: TissueSimulationResults, row: number, col: number): ClassifiedBeat[] {
+  const c = row * results.cols + col;
+  return classifyBeats(beatsOfCell(results, c), stimulusWindowsOfCell(results, c), medianFirstApd(results));
 }
 
 /** True when the cell is non-conducting (obstacle or fibrosis). */

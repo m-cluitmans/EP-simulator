@@ -29,6 +29,8 @@ interface CellState {
   params: MsParams;
   stimulus: CellStimulusSettings;
   results: MsResults | null;
+  /** The request that produced `results` (stored with them, so the display never mixes runs and settings). */
+  resultsRequest: CellSimulationRequest | null;
   simulationInProgress: boolean;
   selectedPreset: string;
   comparisonResults: MsResults | null;
@@ -47,6 +49,7 @@ const initialState: CellState = {
   params: DEFAULT_MS_PARAMS,
   stimulus: DEFAULT_CELL_STIMULUS,
   results: null,
+  resultsRequest: null,
   simulationInProgress: false,
   selectedPreset: CELL_PRESETS.NORMAL,
   comparisonResults: null,
@@ -87,8 +90,10 @@ export const cellSlice = createSlice({
       state.stimulus = { ...state.stimulus, ...action.payload };
     },
 
-    setResults: (state, action: PayloadAction<MsResults>) => {
-      state.results = action.payload;
+    /** Results and the request that produced them, always set together. */
+    setResults: (state, action: PayloadAction<{ results: MsResults; request: CellSimulationRequest }>) => {
+      state.results = action.payload.results;
+      state.resultsRequest = action.payload.request;
     },
 
     setSimulationStatus: (state, action: PayloadAction<boolean>) => {

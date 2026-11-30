@@ -91,7 +91,7 @@ export const arrhythmiaParameterTooltips = {
 export const arrhythmiaResultTooltips = {
   reentryFlag: {
     title: 'Reentry detected',
-    content: `Some cell activated again after the S2 wave had passed, at a time when no stimulus was given. A wave has come back to tissue it had already excited. The flag does not tell you how long the reentry lasts; watch the animation for that.`,
+    content: `Cells activated more often than the stimuli explain (once for S1, once more if S2 captured), at times when no stimulus was given. A wave has come back to tissue it had already excited. The flag does not tell you how long the reentry lasts; watch the animation for that.`,
     physiological: 'Reentry is the mechanism behind most clinical tachycardias, such as atrial flutter and scar-related ventricular tachycardia'
   },
   blockFlag: {
@@ -234,36 +234,36 @@ export const arrhythmiaModuleQuizQuestions: QuizQuestion[] = [
   {
     question: "Which three conditions are needed for reentry?",
     options: [
-      "Unidirectional block, a long enough path (or slow enough conduction), and recovery of the tissue ahead",
       "Fast conduction, complete block, and a high stimulus amplitude",
       "Multiple stimuli, fibrosis, and an ion channel defect",
-      "Increased automaticity, triggered activity, and conduction block"
+      "Increased automaticity, triggered activity, and conduction block",
+      "Unidirectional block, a long enough path (or slow enough conduction), and recovery of the tissue ahead"
     ],
-    correctIndex: 0,
+    correctIndex: 3,
     explanation: "The wave must be able to travel one way only, and the tissue it returns to must have recovered by the time it gets there. That needs a long path, slow conduction, or both.",
     difficulty: "basic" as const
   },
   {
     question: "In the reentry setup, you give S2 much later than the default. Reentry no longer starts. Why?",
     options: [
-      "The tissue around S2 has fully recovered, so the S2 wave spreads in every direction and there is no unidirectional block",
       "S2 falls in refractory tissue and does not capture",
+      "The tissue around S2 has fully recovered, so the S2 wave spreads in every direction and there is no unidirectional block",
       "A later S2 is weaker",
       "The S1 wave has left the tissue, so there is nothing to interact with"
     ],
-    correctIndex: 0,
+    correctIndex: 1,
     explanation: "Reentry needs S2 in the vulnerable window. Too early, S2 does not capture. Too late, the S2 wave spreads in all directions. Only in between does it spread one way, which can start reentry. Try a few intervals and watch where the S2 wave goes.",
     difficulty: "basic" as const
   },
   {
     question: "The app shows a fibrosis density setting and a reported fibrotic fraction. Which tells you how much tissue does not conduct?",
     options: [
-      "The reported fibrotic fraction",
       "The density setting",
       "Both always give the same number",
+      "The reported fibrotic fraction",
       "Neither; you have to count the cells yourself"
     ],
-    correctIndex: 0,
+    correctIndex: 2,
     explanation: "The density is the target the pattern generator aims for. The generated pattern lands close to it, but not exactly, and the circular scar ignores it (its size is set by the radius). The reported fraction counts the cells that were actually made non-conducting.",
     difficulty: "intermediate" as const
   },
@@ -282,24 +282,24 @@ export const arrhythmiaModuleQuizQuestions: QuizQuestion[] = [
   {
     question: "Why can a repolarization gradient make reentry easier to start?",
     options: [
-      "A premature wave can meet recovered tissue on one side and refractory tissue on the other, giving unidirectional block",
       "It makes the tissue conduct faster",
+      "A premature wave can meet recovered tissue on one side and refractory tissue on the other, giving unidirectional block",
       "It creates new stimuli in the tissue",
       "It removes the refractory period"
     ],
-    correctIndex: 0,
+    correctIndex: 1,
     explanation: "With a gradient, regions recover at different times. A premature wave can then spread into tissue with a short APD but block where the APD is long. Compare the same S2 with and without the gradient.",
     difficulty: "advanced" as const
   },
   {
     question: "The app reports 'reentry detected'. What does that mean?",
     options: [
-      "Some cell activated again after the S2 wave had passed, without a stimulus at that time",
       "The S2 stimulus captured",
       "There is fibrosis next to the S2 site",
-      "The tissue activated more than once because S1 was repeated"
+      "The tissue activated more than once because S1 was repeated",
+      "Some cell activated again after the S2 wave had passed, without a stimulus at that time"
     ],
-    correctIndex: 0,
+    correctIndex: 3,
     explanation: "A cell that activates again without a stimulus must have been reached by a wave that came back. The flag does not say how long the reentry lasted; watch the animation for that.",
     difficulty: "advanced" as const
   }

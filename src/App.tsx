@@ -102,30 +102,54 @@ function App() {
             <div className="bg-white rounded-lg shadow-lg p-6">
               <h3 className="text-xl font-semibold mb-3">Purpose</h3>
               <p className="mb-4">
-                This interactive learning platform is designed to help students understand cardiac 
-                electrophysiology concepts through visual, interactive simulations.
+                This app helps students learn cardiac electrophysiology by running small simulations
+                of a single cell, a 2D sheet of tissue, and reentry. Change a parameter and see what happens.
               </p>
-              
+
               <h3 className="text-xl font-semibold mb-3">Models</h3>
-              <p className="mb-4">
-                The simulations use simplified models of cardiac electrophysiology:
-              </p>
               <ul className="list-disc pl-6 mb-4">
-                <li>FitzHugh-Nagumo model for cellular action potentials</li>
-                <li>2D reaction-diffusion model for tissue propagation</li>
-                <li>Modified parameters to represent different pathological conditions</li>
+                <li>
+                  Cell: the Mitchell-Schaeffer model (2003), with two variables: the normalized voltage v
+                  and the gate h of the inward current.
+                </li>
+                <li>
+                  Tissue and arrhythmia: a 2D monodomain reaction-diffusion model, solved with forward Euler
+                  time steps and a 5-point Laplacian. No current flows across the tissue edges or into
+                  non-conducting cells (fibrosis, obstacle).
+                </li>
+                <li>
+                  τ_close is 80 ms by default (150 ms in the paper). It is the main control of action
+                  potential duration, and the shorter value lets reentry fit on the grid.
+                </li>
+                <li>Presets change the model parameters to mimic conditions such as a long or short APD.</li>
               </ul>
-              
+
+              <h3 className="text-xl font-semibold mb-3">Units and limitations</h3>
+              <ul className="list-disc pl-6 mb-4">
+                <li>Time is in ms. Voltage is normalized from 0 (rest) to 1 (peak). Space is in grid cells.</li>
+                <li>
+                  The model is phenomenological: it has no separate Na+, Ca2+ or K+ currents. Links to real
+                  ion channels, drugs and channelopathies are analogies.
+                </li>
+                <li>The tissue is an isotropic, flat 2D sheet: no fibre direction and no anatomy.</li>
+              </ul>
+
               <h3 className="text-xl font-semibold mb-3">Educational Context</h3>
               <p className="mb-4">
-                This application serves as an alternative to more complex computational tools, 
-                focusing on educational clarity rather than complete biophysical accuracy.
+                This app is a simple alternative to research tools such as openCARP. It aims at clear
+                concepts, not at biophysical detail.
               </p>
-              
+
               <h3 className="text-xl font-semibold mb-3">Technical Details</h3>
               <p className="mb-4">
-                Built with React, TypeScript, and D3.js. Simulations run client-side in the browser 
-                using Web Workers when available for optimal performance.
+                Built with React, TypeScript and D3. The simulations run in your browser, in a Web Worker,
+                so the page stays responsive.
+              </p>
+
+              <h3 className="text-xl font-semibold mb-3">Reference</h3>
+              <p className="mb-4">
+                Mitchell CC, Schaeffer DG. A two-current model for the dynamics of cardiac membrane.
+                Bulletin of Mathematical Biology 2003;65:767-793.
               </p>
 
               <h3 className="text-xl font-semibold mb-3">Source</h3>

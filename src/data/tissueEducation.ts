@@ -1,148 +1,196 @@
 import { QuizQuestion } from './quizzes';
 
+// Units: time in ms, voltage normalized (0-1), space in grid cells (dx = 1).
+// The tissue model is isotropic: one scalar diffusion coefficient D, the same in every direction.
+
 export const tissueParameterTooltips = {
   diffusionCoefficient: {
-    title: 'Diffusion Coefficient',
-    content: `Controls the speed of electrical propagation through tissue. Higher values lead to faster conduction. Range: 0.1-5.0`,
-    physiological: 'Corresponds to gap junction conductance and tissue connectivity'
-  },
-  anisotropyRatio: {
-    title: 'Anisotropy Ratio',
-    content: `Ratio of conduction velocity in longitudinal vs. transverse directions. Higher values create more directional propagation. Range: 1.0-10.0`,
-    physiological: 'Reflects myocyte alignment and anisotropic cellular architecture in cardiac tissue'
+    title: 'Diffusion coefficient D (grid cells² per ms)',
+    content: `Sets how strongly neighbouring cells are coupled. A higher D gives faster conduction. Conduction velocity grows roughly with the square root of D: four times D gives about twice the speed. D is the same in every direction (isotropic). The slider stops at 2 because larger values make the numerical method unstable at this time step.`,
+    physiological: 'Corresponds to gap junction coupling and tissue conductivity. Reduced coupling, for example from connexin-43 remodelling, slows conduction.'
   },
   stimulusLocation: {
-    title: 'Stimulus Location',
-    content: `Position where electrical activation begins. Different locations create different propagation patterns.`,
-    physiological: 'Corresponds to pacemaker location or site of ectopic activity'
+    title: 'S1 stimulus location',
+    content: `S1 stimulates a band of columns along the left edge. This starts a flat (planar) wave that moves to the right.`,
+    physiological: 'A planar wave is a simple test case, comparable to activation arriving from a distant pacing site'
   },
   stimulusStrength: {
-    title: 'Stimulus Strength',
-    content: `Amplitude of applied stimulus. Must be above threshold to initiate propagation. Range: 1.0-5.0`,
-    physiological: 'Similar to amplitude of pacemaker or ectopic impulse'
+    title: 'Stimulus strength',
+    content: `Stimulus current added to dv/dt during the pulse (normalized voltage per ms). It must be strong and long enough to excite the stimulated cells, which also lose current to their unstimulated neighbours.`,
+    physiological: 'Similar to the amplitude of a pacing pulse'
+  },
+  s2Location: {
+    title: 'S2 location (row, column)',
+    content: `Where S2 is applied, in grid cells (row 0 is the top, column 0 the left edge). S2 only starts a wave if the tissue at that site has recovered. Placed just behind the S1 wave, where one side has recovered and the other has not, S2 can spread in one direction only.`,
+    physiological: 'Corresponds to the site of a premature beat or a second pacing electrode'
+  },
+  obstacleCenter: {
+    title: 'Obstacle centre (row, column)',
+    content: `Position of the centre of the circular obstacle, in grid cells. Cells inside the obstacle do not conduct and are not simulated. Its edge behaves like the tissue border: no current flows across it.`,
+    physiological: 'A scar or an anatomical structure, such as a vessel or a valve ring, that the wave must travel around'
+  },
+  obstacleRadius: {
+    title: 'Obstacle radius (grid cells)',
+    content: `Radius of the circular obstacle, in grid cells. Watch how the wave splits around the obstacle and joins again behind it.`,
+    physiological: 'Larger scars force longer detours and delay activation behind them'
+  },
+  repolarizationGradient: {
+    title: 'Repolarization gradient',
+    content: `τ_close changes linearly from the left value (column 0) to the right value (last column). Because APD scales with τ_close, this creates an APD gradient across the tissue. Check it in the APD map.`,
+    physiological: 'Real hearts have regional APD differences (apex to base, endocardium to epicardium). Such dispersion of repolarization can cause unidirectional block of a premature beat.'
+  },
+  simulationDuration: {
+    title: 'Simulation duration (ms)',
+    content: `Simulated time. Make it long enough for the wave to cross the tissue and for the tissue to repolarize, or the APD map stays incomplete.`,
+    physiological: 'For comparison: a human ventricular action potential lasts about 250-300 ms'
+  }
+};
+
+export const tissueMeasurementTooltips = {
+  activationTime: {
+    title: 'Activation time (ms)',
+    content: `The time at which v first rises through 0.5 in a cell, per beat. Lines of equal activation time (isochrones) show the wavefront position; closely spaced isochrones mean slow conduction.`,
+    physiological: 'Comparable to local activation time (LAT) in clinical electroanatomic mapping'
+  },
+  apd: {
+    title: 'Action potential duration (ms)',
+    content: `Per beat, from activation (v rising through 0.5) to the moment v falls below 0.1 (close to APD90). The same definition is used in the Cell and Arrhythmia tabs.`,
+    physiological: 'Comparable to APD90 measured in experiments'
   }
 };
 
 export const tissueEducation = {
   basic: {
-    title: 'Cardiac Tissue Propagation',
+    title: 'Cardiac tissue propagation',
     content: `
-      <p>Cardiac electrical activity propagates from cell to cell through gap junctions. This propagation follows these principles:</p>
+      <p>Electrical activity spreads from cell to cell through gap junctions. Propagation follows a few principles:</p>
       <ul>
         <li>Cells are electrically coupled through low-resistance connections</li>
-        <li>Activation spreads from excited to resting cells</li>
-        <li>The wavefront moves with a specific conduction velocity</li>
-        <li>Propagation requires a source-sink balance between activated and resting cells</li>
+        <li>Current flows from excited cells into resting neighbours and depolarizes them</li>
+        <li>The wavefront moves with a conduction velocity (CV) that depends on coupling and excitability</li>
+        <li>Propagation needs enough current from the excited cells (source) to excite the resting cells ahead (sink)</li>
       </ul>
-      <p>In the tissue simulation, you can observe how these principles create organized wavefronts.</p>
+      <p>In the tissue simulation you can see these principles in planar waves, waves spreading from a point, and waves travelling around an obstacle.</p>
     `
   },
   intermediate: {
-    title: 'Reaction-Diffusion Dynamics',
+    title: 'Reaction-diffusion dynamics',
     content: `
-      <p>Cardiac tissue propagation is modeled mathematically as a reaction-diffusion system:</p>
+      <p>The tissue is a 2D sheet described as a reaction-diffusion system (the monodomain model):</p>
       <div style="background-color: #f8f8f8; padding: 10px; border-radius: 4px; margin: 10px 0;">
-        <p>∂V/∂t = D∇²V + f(V,h)</p>
+        <p>∂v/∂t = D∇²v + J<sub>in</sub>(v,h) + J<sub>out</sub>(v) + J<sub>stim</sub></p>
         <p>where:</p>
         <ul>
-          <li>V: membrane potential</li>
-          <li>D: diffusion coefficient tensor</li>
+          <li>v: normalized membrane voltage</li>
+          <li>D: diffusion coefficient, one number for every direction (isotropic)</li>
           <li>∇²: Laplacian operator (spatial second derivative)</li>
-          <li>f(V,h): cell model nonlinear dynamics (Mitchell Schaeffer model)</li>
+          <li>J<sub>in</sub>, J<sub>out</sub>: the Mitchell-Schaeffer currents of each cell; h follows the same gate equation as in the Cell tab</li>
         </ul>
       </div>
-      <p>The diffusion term (D∇²V) represents cell-to-cell coupling via gap junctions, while f(V,h) represents the single-cell action potential dynamics.</p>
+      <p>The term D∇²v is the current that flows between neighbouring cells through gap junctions. The other terms are the single-cell dynamics.</p>
+      <p>The app solves this on a grid of cells (spacing 1 grid cell) with a 5-point Laplacian and forward Euler time steps. At the tissue edges and around non-conducting cells no current flows (no-flux boundary).</p>
     `
   },
   advanced: {
-    title: 'Wave Propagation Properties',
+    title: 'Wave propagation properties',
     content: `
-      <p>Several important properties characterize wave propagation in cardiac tissue:</p>
       <ul>
-        <li><strong>Conduction Velocity (CV):</strong> Speed of wavefront propagation, determined by diffusion coefficient and cell excitability</li>
-        <li><strong>Wavelength:</strong> Product of CV and action potential duration (APD), representing the spatial extent of excited tissue</li>
-        <li><strong>Source-Sink Relationship:</strong> Balance between depolarizing current from excited cells (source) and load of resting cells (sink)</li>
-        <li><strong>Curvature Effect:</strong> Convex wavefronts propagate slower than concave or flat wavefronts due to source-sink mismatch</li>
-        <li><strong>Anisotropy:</strong> Directional differences in conduction velocity due to cell orientation</li>
+        <li><strong>Conduction velocity (CV):</strong> speed of the wavefront. It rises with coupling (roughly with √D) and with excitability (smaller τ<sub>in</sub>).</li>
+        <li><strong>Wavelength:</strong> CV × refractory period (often approximated as CV × APD). It is the length of tissue that is refractory behind the wavefront.</li>
+        <li><strong>Source-sink relationship:</strong> the balance between the current that excited cells can supply (source) and the current needed to excite the resting cells ahead (sink).</li>
+        <li><strong>Curvature:</strong> a convex front, such as a wave spreading from a small stimulus site, moves more slowly than a flat front, because each excited cell must excite more resting neighbours.</li>
+        <li><strong>Restitution:</strong> a premature wave, such as one started by an early S2, has a shorter APD and travels more slowly, because the tissue has not fully recovered.</li>
+        <li><strong>Anisotropy:</strong> in real tissue, CV along the fibres is 2-3 times faster than across them. This model is isotropic, so you will not see this here.</li>
       </ul>
-      <p>These properties influence physiological conduction and can create conditions for arrhythmias when altered.</p>
+      <p>When these properties change, for example through slower conduction or regional differences in APD, the conditions for arrhythmias can arise.</p>
     `
   },
   clinical: {
-    title: 'Clinical Relevance',
+    title: 'Clinical relevance',
     content: `
-      <p>Understanding tissue propagation has important clinical implications:</p>
       <ul>
-        <li><strong>Conduction Disorders:</strong></li>
+        <li><strong>Conduction disorders:</strong></li>
         <ul>
-          <li>Bundle branch blocks: Delayed activation of ventricles</li>
-          <li>Heart block: Impaired conduction between atria and ventricles</li>
+          <li>Bundle branch block: one ventricle is activated late, through slower muscle-to-muscle conduction</li>
+          <li>AV block: impaired conduction between atria and ventricles</li>
         </ul>
-        <li><strong>Structural Heart Disease:</strong></li>
+        <li><strong>Structural heart disease:</strong></li>
         <ul>
-          <li>Fibrosis: Creates conduction barriers and slows propagation</li>
-          <li>Hypertrophy: Increases tissue mass, affecting source-sink relationships</li>
+          <li>Fibrosis and scar: non-conducting regions that force detours and slow conduction</li>
+          <li>Reduced coupling (gap junction remodelling): slower conduction</li>
         </ul>
-        <li><strong>Treatment Applications:</strong></li>
+        <li><strong>Treatment:</strong></li>
         <ul>
-          <li>Cardiac resynchronization therapy: Coordinating activation sequence</li>
-          <li>Ablation procedures: Creating conduction blocks to prevent arrhythmias</li>
+          <li>Cardiac resynchronization therapy: restores a more coordinated activation sequence</li>
+          <li>Catheter ablation: creates lines of block to interrupt arrhythmia circuits</li>
         </ul>
       </ul>
-      <p>Tissue models help visualize these phenomena and predict therapeutic outcomes.</p>
+      <p>This 2D sheet shows the principles behind these conditions, not the anatomy of a real heart.</p>
     `
   }
 };
 
 export const tissueModuleQuizQuestions: QuizQuestion[] = [
   {
-    question: "What parameter most directly controls conduction velocity in the tissue model?",
-    options: ["Diffusion coefficient", "Action potential duration", "Resting membrane potential", "Stimulus amplitude"],
+    question: "You raise the diffusion coefficient D from 0.5 to 2 (four times higher). Roughly how does the conduction velocity change?",
+    options: ["About twice as fast", "About four times as fast", "About sixteen times as fast", "It does not change"],
     correctIndex: 0,
-    explanation: "The diffusion coefficient directly determines how quickly the electrical signal spreads from cell to cell, thus controlling conduction velocity.",
+    explanation: "In a reaction-diffusion model, CV grows roughly with the square root of D. Four times D gives about twice the CV. Compare the activation time at the right edge for both values.",
     difficulty: "basic" as const
   },
   {
-    question: "What is the primary mechanism of electrical propagation between cardiac cells?",
-    options: ["Gap junctions", "T-tubules", "Intercalated discs", "Voltage-gated channels"],
+    question: "In an activation-time map, the isochrones are close together in one region. What does that mean?",
+    options: [
+      "Conduction is slow there",
+      "Conduction is fast there",
+      "The tissue there is not excitable",
+      "The APD is long there"
+    ],
     correctIndex: 0,
-    explanation: "Gap junctions are specialized channels that directly connect adjacent cells, allowing ion flow and electrical propagation between cardiac myocytes.",
+    explanation: "Isochrones are lines of equal activation time. If they are close together, the wave needs a lot of time to cover a short distance, so conduction is slow.",
     difficulty: "basic" as const
   },
   {
-    question: "How does increasing anisotropy ratio affect wave propagation?",
+    question: "A planar wave meets a circular non-conducting obstacle. What happens?",
     options: [
-      "Makes propagation more directional",
-      "Makes propagation more uniform in all directions",
-      "Stops propagation completely",
-      "Reverses the direction of propagation"
+      "The wave splits, travels around both sides and joins again behind the obstacle",
+      "The wave stops at the obstacle",
+      "The obstacle starts a new wave",
+      "The wave passes through the obstacle with a delay"
     ],
     correctIndex: 0,
-    explanation: "An increased anisotropy ratio means that propagation is faster in one direction (typically along the longitudinal axis of fibers) than in perpendicular directions.",
+    explanation: "Cells inside the obstacle do not conduct, so the wave must go around it. The two halves meet behind it, and the tissue there is activated later. Look at the activation-time map with the obstacle enabled.",
     difficulty: "intermediate" as const
   },
   {
-    question: "What is the 'source-sink relationship' in cardiac propagation?",
+    question: "A wave spreading from a small S2 site moves more slowly at first than a planar wave. Why?",
     options: [
-      "Balance between depolarizing current from excited cells and load of resting cells",
-      "Balance between inward and outward currents in single cells",
-      "Relationship between stimulus strength and action potential amplitude",
-      "Relationship between heart rate and blood pressure"
+      "Each excited cell on a convex front must excite more resting neighbours (source-sink mismatch)",
+      "S2 is always weaker than S1",
+      "The tissue in the centre has a lower D",
+      "Small stimuli give a shorter APD"
     ],
     correctIndex: 0,
-    explanation: "The source-sink relationship refers to the balance between the depolarizing current provided by excited cells (source) and the electrotonic load imposed by resting cells (sink).",
+    explanation: "On a convex front, a small group of excited cells (source) must depolarize a larger number of resting cells (sink). This slows the front until it becomes flatter. If the source is too small, the wave fails.",
     difficulty: "intermediate" as const
   },
   {
-    question: "In the reaction-diffusion model of cardiac tissue, what does the term D∇²V represent?",
+    question: "You enable the repolarization gradient with τ_close lower on the left than on the right. Where is the APD longest?",
+    options: ["On the right", "On the left", "In the middle", "The APD is the same everywhere"],
+    correctIndex: 0,
+    explanation: "APD scales with τ_close, so the side with the larger τ_close has the longer APD. Coupling between cells smooths the gradient a little. Check it in the APD map.",
+    difficulty: "intermediate" as const
+  },
+  {
+    question: "In the reaction-diffusion equation, what does the term D∇²v represent?",
     options: [
-      "Cell-to-cell coupling via gap junctions",
-      "Action potential generation in individual cells",
-      "External stimulus current",
-      "Cell membrane capacitance"
+      "Current flowing between neighbouring cells through gap junctions",
+      "The action potential of each single cell",
+      "The external stimulus current",
+      "The membrane capacitance"
     ],
     correctIndex: 0,
-    explanation: "The term D∇²V represents the diffusion of voltage between cells, which occurs through gap junctions in real cardiac tissue.",
+    explanation: "D∇²v is the net current that a cell receives from its neighbours. It depends on the voltage differences with those neighbours. In real tissue this current flows through gap junctions.",
     difficulty: "advanced" as const
   }
-]; 
+];

@@ -1,108 +1,72 @@
-# Cardiac Electrophysiology Learning Platform
+# Cardiac electrophysiology simulator
 
-An interactive web application for teaching cardiac electrophysiology concepts to students in biomedical engineering and medical sciences.
+A browser app for teaching cardiac electrophysiology to students in biomedical engineering, systems biology and medicine. It runs small simulations of a single cardiac cell, a 2D sheet of tissue, and reentry, so students can change a parameter and see what happens.
 
-*Warning: This project is FULLY developed by AI, and its code is not human-verified. Use at your own risk.*
+*Warning: this project was fully developed by AI, and its code is not human-verified. Use at your own risk.*
 
-You can see an example of the platform [here](https://epsimulator.grantorai.com/).
+An example deployment: [epsimulator.grantorai.com](https://epsimulator.grantorai.com/).
 
-## Project Overview
+It is meant as a simple alternative to research tools such as openCARP. It aims at clear concepts, not at biophysical detail.
 
-This browser-based interactive application serves as an educational tool for understanding cardiac electrophysiology. It provides visual, interactive simulations of action potential generation and propagation, effects of ion channel properties, tissue-level activation patterns, and arrhythmia mechanisms.
+## Modules
 
-## Educational Context
+- **Cell:** one cell's action potential. Change the model parameters and the stimulus, give a premature S2 stimulus, and see the APD, the upstroke and the gate variable h. Presets show a normal cell and variants with slow conduction, long APD, short APD and reduced excitability.
+- **Tissue:** propagation in a 2D sheet. Shows voltage, activation-time and APD maps, and the action potential of any cell you click. You can set the coupling (diffusion coefficient), an S1-S2 protocol with a chosen S2 location, a circular obstacle (centre and radius), and a left-to-right repolarization gradient.
+- **Arrhythmia:** reentry with an S1-S2 protocol. S1 is a planar wave from the left edge; S2 is given behind it at a chosen coupling interval and location. You can add fibrosis (diffuse, patchy, compact or a circular scar) and a repolarization gradient. The app reports the actual fibrotic fraction, activation times and APD per beat for each cell, and flags reentry and unidirectional block.
 
-- **Target Audience**: Students with a background in biomedical engineering or medical sciences
-- **Purpose**: Alternative to more complex computational tools like OpenCARP, focusing on educational clarity rather than complete biophysical accuracy
+Each module has short background texts and a self-assessment quiz.
 
-## Features
+## Model
 
-### Single Cell Electrophysiology Module
-- Interactive visualization of action potential generation
-- Parameter sliders for key ion channel conductances
-- Side-by-side comparison between normal and pathological conditions
-- Visual representation of ion movements during different AP phases
+- **Cell model:** Mitchell-Schaeffer (2003). Two variables: the normalized voltage v and a gate h of the inward current.
+  - dv/dt = h·v²·(1−v)/τ_in − v/τ_out + J_stim
+  - dh/dt = (1−h)/τ_open if v < v_gate, otherwise −h/τ_close
+- **Tissue:** monodomain reaction-diffusion, ∂v/∂t = D∇²v + (cell model), on a square grid. Forward Euler time stepping, 5-point Laplacian, no-flux boundaries at the tissue edges and around non-conducting cells (fibrosis, obstacle). Non-conducting cells are not simulated.
+- **Stimulus:** a current added to dv/dt during the pulse, in all three modules.
+- **Measurements:** activation time is when v rises through 0.5. APD runs from activation to the moment v falls below 0.1 (close to APD90). Both are measured per beat, the same way in every module.
+- **τ_close = 80 ms by default.** The 2003 paper uses 150 ms. In this model APD ≈ τ_close · ln(τ_out / (4·τ_in)), so τ_close is the main APD control. The shorter value shortens the APD, and with it the wavelength, so that reentry fits on the grid of the Arrhythmia tab.
+- **Simulations** run in a Web Worker, so the page stays responsive and runs can be cancelled.
 
-### Tissue Propagation Module
-- 2D grid simulation with color-coded activation visualization
-- Controls for tissue properties (conductivity)
-- Multiple visualization modes (LATs, APDs, wavefront propagation)
+## Units
 
-### Arrhythmia Mechanism Explorer
-- S1-S2 pacing protocol with adjustable timing
-- Introduction of repolarization gradients, conduction obstacles, and fibrosis patterns
+- Time in ms (the model's time constants are in ms).
+- Voltage normalized from 0 (rest) to 1 (peak). There are no mV.
+- Space in grid cells (spacing 1). D is in grid cells² per ms.
 
-## Technical Approach
+## Limitations
 
-### Architecture
-- **Frontend Framework**: React with TypeScript
-- **State Management**: Redux with Redux Toolkit
-- **Styling**: Tailwind CSS
-- **Visualization**: D3.js for plots, HTML Canvas for 2D simulations
-- **Simulation Engine**: JavaScript with Web Workers for performance
+- The model is phenomenological. It has no separate Na+, Ca2+ or K+ currents. Links to real ion channels, drugs and channelopathies are analogies.
+- The tissue is isotropic: conduction is equally fast in every direction. Real myocardium conducts faster along the fibres.
+- The tissue is a flat 2D sheet with no anatomy and no conduction system.
+- Fibrotic cells are fully non-conducting. Fibroblast-myocyte coupling and partial coupling are not modelled.
+- Voltage is normalized, so values cannot be compared directly with measured potentials.
 
-### Models
-1. **Simplified Cellular Models**: Mitchell Schaeffer model (4-variable system)
-2. **Tissue Model**: 2D reaction-diffusion system on a grid
+## Run, build, deploy
 
-## Getting Started
+Requires Node.js and npm.
 
-### Prerequisites
-- Node.js (version 14 or higher)
-- npm (version 6 or higher)
-
-### Installation
-
-1. Clone the repository:
 ```
-git clone https://github.com/m-cluitmans/EP-simulator.git
-cd cardiac-ep-platform
+npm install      # install dependencies
+npm start        # development server at http://localhost:3000
+npm run build    # production build in build/
 ```
 
-2. Install dependencies:
-```
-npm install
-```
+`build/` is a static site. Deploy it by copying its contents to the web root served by nginx (or any static file server).
 
-3. Start the development server:
-```
-npm start
-```
-
-The application should now be running on [http://localhost:3000](http://localhost:3000).
-
-## Usage
-
-1. Navigate through the different modules using the top navigation bar:
-   - **Cell**: Explore single cell action potential dynamics
-   - **Tissue**: Visualize propagation across cardiac tissue
-   - **Arrhythmia**: Investigate mechanisms of arrhythmias
-
-2. Use the interactive controls to adjust parameters and observe their effects on simulations
-
-## Development
-
-### Project Structure
+## Project structure
 
 ```
 src/
-├── components/        # React components
-│   ├── Cell/          # Single cell module components
-│   ├── Tissue/        # Tissue module components 
-│   └── Arrhythmia/    # Arrhythmia module components
-├── models/            # Simulation models
-├── store/             # Redux store and slices
-├── utils/             # Utility functions
-└── hooks/             # Custom React hooks
+├── components/   React components per module (Cell, Tissue, Arrhythmia, Shared)
+├── data/         educational texts, tooltips and quiz questions
+├── models/       Mitchell-Schaeffer cell, tissue and arrhythmia models
+├── workers/      Web Worker that runs the simulations
+├── hooks/        simulation hook
+└── store/        Redux store and slices
 ```
 
-### Building for Production
+Built with React, TypeScript, Redux Toolkit, Tailwind CSS and D3.
 
-To build the application for production:
+## Reference
 
-```
-npm run build
-```
-
-This creates a `build` directory with optimized production files.
-
+Mitchell CC, Schaeffer DG. A two-current model for the dynamics of cardiac membrane. *Bulletin of Mathematical Biology* 2003;65:767-793.

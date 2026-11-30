@@ -56,6 +56,11 @@ export const tissueMeasurementTooltips = {
     title: 'Action potential duration (ms)',
     content: `Per beat, from activation (v rising through 0.5) to the moment v falls below 0.1 (close to APD90). The same definition is used in the Cell and Arrhythmia tabs.`,
     physiological: 'Comparable to APD90 measured in experiments'
+  },
+  wavelength: {
+    title: 'Wavelength = conduction velocity × APD (cells)',
+    content: `The length of tissue that is still excited or refractory behind a wavefront. It is the conduction velocity (a tissue property, set mainly by D) times the APD (a cell property, set mainly by τ_close). A reentry circuit must be longer than the wavelength, or the wave runs into its own refractory tail and dies out. The grid is 100 cells wide, so a wavelength close to or above 100 cells leaves no room for reentry here.`,
+    physiological: 'A short wavelength (slow conduction, short APD) makes reentry easier. Many antiarrhythmic drugs work by lengthening the APD, and so the wavelength.'
   }
 };
 

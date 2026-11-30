@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Provider } from 'react-redux';
 import { store } from './store';
 import './App.css';
@@ -14,6 +14,7 @@ import ActionPotentialPlot from './components/Cell/ActionPotentialPlot';
 import CellModule from './components/Cell/CellModule';
 import TissueModule from './components/Tissue/TissueModule';
 import ArrhythmiaModule from './components/Arrhythmia/ArrhythmiaModule';
+import { decodeShareHash, isShareHash, shareLoadAction } from './utils/shareLink';
 
 // Application tabs
 enum AppTab {
@@ -27,6 +28,36 @@ enum AppTab {
 function App() {
   // State for tab navigation
   const [activeTab, setActiveTab] = useState<AppTab>(AppTab.HOME);
+  const [shareNotice, setShareNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Open a shared link (#s=...): load its settings into its tab, then remove the hash,
+  // so the address bar does not keep showing settings that may change later
+  useEffect(() => {
+    const applyHash = () => {
+      const hash = window.location.hash;
+      if (!isShareHash(hash)) return;
+      const { payload, adjusted } = decodeShareHash(hash);
+      if (payload) {
+        store.dispatch(shareLoadAction(payload));
+        setActiveTab(payload.tab as AppTab);
+        setShareNotice({
+          ok: true,
+          text:
+            'Settings loaded from a shared link. Press Run Simulation to see the results.' +
+            (adjusted.length > 0 ? ' Some values were outside the allowed range and were adjusted.' : '')
+        });
+      } else {
+        setShareNotice({
+          ok: false,
+          text: 'This link could not be read (it may be damaged or made by another version of the app), so its settings were not loaded.'
+        });
+      }
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    };
+    applyHash();
+    window.addEventListener('hashchange', applyHash);
+    return () => window.removeEventListener('hashchange', applyHash);
+  }, []);
   
   // Run a simple simulation for initial display
   const initialSimulation = useMemo(() => applyStimulus(
@@ -215,6 +246,19 @@ function App() {
         
         {/* Main content */}
         <main className="container mx-auto py-4">
+          {shareNotice && (
+            <div
+              role="status"
+              className={`mx-4 mb-2 px-3 py-2 rounded text-sm flex justify-between items-start gap-3 ${
+                shareNotice.ok ? 'bg-blue-50 text-blue-800 border border-blue-200' : 'bg-amber-50 text-amber-800 border border-amber-200'
+              }`}
+            >
+              <span>{shareNotice.text}</span>
+              <button type="button" aria-label="Close" className="font-bold" onClick={() => setShareNotice(null)}>
+                ×
+              </button>
+            </div>
+          )}
           {renderContent()}
         </main>
         

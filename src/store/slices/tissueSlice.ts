@@ -76,6 +76,21 @@ export const DEFAULT_TISSUE_STIMULUS: TissueStimulusSettings = {
   s2Size: DEFAULT_S2_SIZE,
 };
 
+export const DEFAULT_OBSTACLE: ObstacleSettings = { row: 50, col: 50, radius: 10 };
+export const DEFAULT_TISSUE_GRADIENT: RepolarizationGradientSettings = { enabled: false, left: 60, right: 100 };
+/** Largest S2 square (side, cells) the Tissue tab allows. */
+export const MAX_TISSUE_S2_SIZE = 30;
+
+/** Tissue tab settings loaded from a share link (see utils/shareLink.ts). Results are kept. */
+export interface TissueSettingsPayload {
+  params: Partial<TissueParams>;
+  simulationDuration: number;
+  stimulus: TissueStimulusSettings;
+  conductionObstacle: boolean;
+  obstacle: ObstacleSettings;
+  repolarizationGradient: RepolarizationGradientSettings;
+}
+
 const initialState: TissueState = {
   params: DEFAULT_TISSUE_PARAMS,
   currentData: null,
@@ -87,8 +102,8 @@ const initialState: TissueState = {
   simulationDuration: DEFAULT_TISSUE_DURATION,
   stimulus: DEFAULT_TISSUE_STIMULUS,
   conductionObstacle: false,
-  obstacle: { row: 50, col: 50, radius: 10 },
-  repolarizationGradient: { enabled: false, left: 60, right: 100 },
+  obstacle: DEFAULT_OBSTACLE,
+  repolarizationGradient: DEFAULT_TISSUE_GRADIENT,
 };
 
 export type { TissueState };
@@ -187,6 +202,17 @@ export const tissueSlice = createSlice({
     },
 
     resetTissueState: () => initialState,
+
+    /** Replace all settings at once (share link). */
+    loadTissueSettings: (state, action: PayloadAction<TissueSettingsPayload>) => {
+      const p = action.payload;
+      state.params = { ...state.params, ...p.params };
+      state.simulationDuration = p.simulationDuration;
+      state.stimulus = { ...p.stimulus };
+      state.conductionObstacle = p.conductionObstacle;
+      state.obstacle = { ...p.obstacle };
+      state.repolarizationGradient = { ...p.repolarizationGradient };
+    },
   },
 });
 
@@ -204,6 +230,7 @@ export const {
   toggleRepolarizationGradient,
   setRepolarizationGradient,
   resetTissueState,
+  loadTissueSettings,
 } = tissueSlice.actions;
 
 export default tissueSlice.reducer;

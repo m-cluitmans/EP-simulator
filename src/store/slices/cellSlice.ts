@@ -122,6 +122,12 @@ export const cellSlice = createSlice({
 
     setComparisonResults: (state, action: PayloadAction<MsResults>) => {
       state.comparisonResults = action.payload;
+    },
+
+    /** Replace the model parameters and stimulus at once (share link). */
+    loadCellSettings: (state, action: PayloadAction<{ params: Partial<MsParams>; stimulus: CellStimulusSettings }>) => {
+      state.params = { ...state.params, ...action.payload.params };
+      state.stimulus = { ...action.payload.stimulus };
     }
   }
 });
@@ -134,7 +140,8 @@ export const {
   applyPreset,
   toggleComparison,
   clearComparison,
-  setComparisonResults
+  setComparisonResults,
+  loadCellSettings
 } = cellSlice.actions;
 
 export default cellSlice.reducer;

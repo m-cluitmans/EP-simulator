@@ -19,10 +19,13 @@ import {
 import { useArrhythmiaSimulation, SimulationStatus } from '../../hooks/useSimulation';
 import { useFramePlayer } from '../../hooks/useFramePlayer';
 import { ArrhythmiaResults, Side } from '../../models/ArrhythmiaModel';
+import { measureWave, reentryCycleLength } from '../../models/wavelength';
 import ArrhythmiaVisualization from './ArrhythmiaVisualization';
 import S1S2Controls from './S1S2Controls';
 import CellTracePanel from '../common/CellTracePanel';
 import SimulationProgress from '../common/SimulationProgress';
+import ShareLinkButton from '../common/ShareLinkButton';
+import { arrhythmiaShareFromState } from '../../utils/shareLink';
 import PreviousRunNotice, { previousRunClass } from '../common/PreviousRunNotice';
 import EducationalPanel from '../Shared/EducationalPanel';
 import SelfAssessmentQuiz from '../Shared/SelfAssessmentQuiz';
@@ -134,6 +137,15 @@ const ArrhythmiaModule: React.FC = () => {
     setIsAnimating(false);
     runSimulation(buildArrhythmiaRequest(arrState));
   };
+
+  // Wavelength of the S1 wave (only activations before S2) and, with reentry, its cycle length
+  const waveInfo = useMemo(() => {
+    if (!results || !shownRequest) return null;
+    const s2On = shownRequest.s2Amplitude > 0 && shownRequest.s2Duration > 0;
+    const wave = measureWave(results, s2On ? shownRequest.s2StartTime : Infinity);
+    const cycle = results.reentryDetected ? reentryCycleLength(results, results.expectedActivations) : null;
+    return { wave, cycle };
+  }, [results, shownRequest]);
 
   const s2Shown = shownRequest && shownRequest.s2Amplitude > 0 && shownRequest.s2Duration > 0 ? shownRequest.s2Location : null;
   const usesDensity = fibrosisPattern === FibrosisPattern.DIFFUSE || fibrosisPattern === FibrosisPattern.PATCHY || fibrosisPattern === FibrosisPattern.COMPACT;
@@ -414,6 +426,7 @@ const ArrhythmiaModule: React.FC = () => {
                 error={error}
                 onCancel={cancelSimulation}
               />
+              <ShareLinkButton getPayload={() => ({ tab: 'arrhythmia', settings: arrhythmiaShareFromState(arrState) })} />
             </div>
           </div>
         </div>
@@ -495,6 +508,30 @@ const ArrhythmiaModule: React.FC = () => {
                   </TipLabel>
                   <p className="text-gray-700">{s2Summary(results)}</p>
                 </div>
+                {waveInfo && (
+                  <div className="p-3 rounded bg-gray-50">
+                    <TipLabel tip={arrhythmiaResultTooltips.wavelength} className="font-semibold text-gray-800">
+                      Wavelength of the S1 wave (CV × APD): {waveInfo.wave.wavelength !== null ? `${waveInfo.wave.wavelength.toFixed(0)} cells` : '–'}
+                    </TipLabel>
+                    <p className="text-gray-700">
+                      {waveInfo.wave.wavelength !== null && waveInfo.wave.cv !== null && waveInfo.wave.meanApd !== null
+                        ? `${waveInfo.wave.cv.toFixed(3)} cells/ms × ${waveInfo.wave.meanApd.toFixed(1)} ms (mean APD of the S1 beat). The tissue is ${results.cols} cells wide.`
+                        : 'Could not be measured: the S1 wave did not cross columns 20 to 80 before S2, or no cell completed its S1 beat.'}
+                    </p>
+                  </div>
+                )}
+                {waveInfo && results.reentryDetected && (
+                  <div className="p-3 rounded bg-fuchsia-50 border border-fuchsia-200">
+                    <TipLabel tip={arrhythmiaResultTooltips.cycleLength} className="font-semibold text-gray-800">
+                      Reentry cycle length: {waveInfo.cycle ? `${waveInfo.cycle.median.toFixed(0)} ms` : '–'}
+                    </TipLabel>
+                    <p className="text-gray-700">
+                      {waveInfo.cycle
+                        ? `Median interval between reentrant beats, over ${waveInfo.cycle.cells} re-excited cells.`
+                        : 'No cell had two reentrant beats, so there is no interval to measure. Try a longer simulation.'}
+                    </p>
+                  </div>
+                )}
                 <div className="p-3 rounded bg-gray-50">
                   <TipLabel tip={arrhythmiaParameterTooltips.fibroticFraction} className="font-semibold text-gray-800">
                     Fibrotic fraction: {(results.fibroticFraction * 100).toFixed(1)} %

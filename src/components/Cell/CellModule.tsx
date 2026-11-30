@@ -20,6 +20,8 @@ import {
 import ActionPotentialPlot from './ActionPotentialPlot';
 import { useCellSimulation, SimulationStatus } from '../../hooks/useSimulation';
 import SimulationProgress from '../common/SimulationProgress';
+import ShareLinkButton from '../common/ShareLinkButton';
+import { cellShareFromState } from '../../utils/shareLink';
 import PreviousRunNotice, { previousRunClass } from '../common/PreviousRunNotice';
 import EducationalPanel from '../Shared/EducationalPanel';
 import SelfAssessmentQuiz from '../Shared/SelfAssessmentQuiz';
@@ -261,6 +263,9 @@ const CellModule: React.FC = () => {
                 error={error}
                 onCancel={cancelSimulation}
               />
+            </div>
+            <div className="mt-3">
+              <ShareLinkButton getPayload={() => ({ tab: 'cell', settings: cellShareFromState(cellState) })} />
             </div>
           </div>
 

@@ -231,7 +231,9 @@ function rectBounds(rect: Rect, rows: number, cols: number) {
 export function analyzeReentry(
   results: TissueSimulationResults,
   expectedActivations: number,
-  duration: number
+  duration: number,
+  /** S2 start time when S2 did not propagate: cells S2 stimulated directly may respond once more. */
+  localS2Start: number | null = null
 ): ReentryAnalysis & { locations: { row: number; col: number }[] } {
   const { rows, cols, nonConducting } = results;
   const n = rows * cols;
@@ -245,15 +247,19 @@ export function analyzeReentry(
   for (let c = 0; c < n; c++) {
     if (nonConducting[c]) continue;
     const all: Beat[] = beatsOfCell(results, c);
-    if (all.length <= expectedActivations) continue; // cannot have extra activations
-    const acts = classifyBeats(all, stimulusWindowsOfCell(results, c), referenceApd)
+    const windows = stimulusWindowsOfCell(results, c);
+    // An S2 that did not propagate still explains one response in the cells it stimulated
+    const expected = expectedActivations +
+      (localS2Start !== null && windows.some((w) => Math.abs(w.startTime - localS2Start) < 1e-6) ? 1 : 0);
+    if (all.length <= expected) continue; // cannot have extra activations
+    const acts = classifyBeats(all, windows, referenceApd)
       .filter((b) => !b.stimulusResponse)
       .map((b) => b.activation);
-    const extra = acts.length - expectedActivations;
+    const extra = acts.length - expected;
     if (extra <= 0) continue;
     cellCount++;
     if (extra > cycles) cycles = extra;
-    const tFirstExtra = acts[expectedActivations];
+    const tFirstExtra = acts[expected];
     const tLast = acts[acts.length - 1];
     candidates.push({ c, t: tFirstExtra });
     if (firstTime === null || tFirstExtra < firstTime) firstTime = tFirstExtra;
@@ -409,7 +415,8 @@ export function simulateArrhythmia(
   // Judge S2 first: an S2 that did not capture explains no activation
   const s2 = analyzeS2(results, s2Location, s2StartTime, s2Enabled);
   const expectedActivations = s2Enabled && s2.outcome !== 'no-capture' ? 2 : 1;
-  const reentry = analyzeReentry(results, expectedActivations, duration);
+  const noCapture = s2Enabled && s2.outcome === 'no-capture';
+  const reentry = analyzeReentry(results, expectedActivations, duration, noCapture ? s2StartTime : null);
 
   return {
     ...results,

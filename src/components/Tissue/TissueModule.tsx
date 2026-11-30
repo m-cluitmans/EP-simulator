@@ -3,9 +3,9 @@ import { useDispatch, useSelector } from 'react-redux';
 import {
   MAX_DIFFUSION,
   MIN_DIFFUSION,
-  DEFAULT_STIMULUS_WIDTH,
-  conductionVelocity
+  DEFAULT_STIMULUS_WIDTH
 } from '../../models/TissueModel';
+import { measureWave } from '../../models/wavelength';
 import { RootState } from '../../store';
 import {
   updateTissueParameters,
@@ -20,7 +20,8 @@ import {
   setObstacle,
   resetTissueState,
   buildTissueRequest,
-  VisualizationMode
+  VisualizationMode,
+  MAX_TISSUE_S2_SIZE
 } from '../../store/slices/tissueSlice';
 import { useTissueSimulation, SimulationStatus } from '../../hooks/useSimulation';
 import { useFramePlayer } from '../../hooks/useFramePlayer';
@@ -28,6 +29,8 @@ import TissueVisualization from './TissueVisualization';
 import CellTracePanel from '../common/CellTracePanel';
 import { GridOutline } from '../common/GridCanvas';
 import SimulationProgress from '../common/SimulationProgress';
+import ShareLinkButton from '../common/ShareLinkButton';
+import { tissueShareFromState } from '../../utils/shareLink';
 import PreviousRunNotice, { previousRunClass } from '../common/PreviousRunNotice';
 import EducationalPanel from '../Shared/EducationalPanel';
 import SelfAssessmentQuiz from '../Shared/SelfAssessmentQuiz';
@@ -143,8 +146,6 @@ const TissueModule: React.FC = () => {
     let maxAt = -1;
     let activated = 0;
     let conducting = 0;
-    let apdSum = 0;
-    let apdCount = 0;
     for (let r = 0; r < results.rows; r++) {
       for (let c = 0; c < results.cols; c++) {
         if (results.nonConducting[r * results.cols + c]) continue;
@@ -154,27 +155,11 @@ const TissueModule: React.FC = () => {
           activated++;
           if (t > maxAt) maxAt = t;
         }
-        const a = results.apd[r][c];
-        if (a >= 0) {
-          apdSum += a;
-          apdCount++;
-        }
       }
     }
-    const cvRow = Math.min(2, results.rows - 1);
-    const colA = Math.floor(results.cols * 0.2);
-    const colB = Math.floor(results.cols * 0.8);
-    return {
-      maxAt,
-      activated,
-      conducting,
-      meanApd: apdCount > 0 ? apdSum / apdCount : null,
-      apdCount,
-      cv: conductionVelocity(results, cvRow, colA, colB),
-      cvRow,
-      colA,
-      colB
-    };
+    // CV, mean first-beat APD and wavelength: the same helper as the Arrhythmia tab
+    const wave = measureWave(results);
+    return { maxAt, activated, conducting, ...wave };
   }, [results]);
 
   const s1s2 = stimulus.protocol === 's1s2';
@@ -309,7 +294,7 @@ const TissueModule: React.FC = () => {
                     step={5}
                     unit="ms"
                     onChange={(v) => dispatch(updateTissueStimulus({ s2StartTime: v }))}
-                    hint={`Coupling interval (S2 start − S1 start): ${(stimulus.s2StartTime - stimulus.s1StartTime).toFixed(0)} ms. With the default settings, an S2 that starts before about 420 ms falls in refractory tissue and does not capture.`}
+                    hint={`Coupling interval (S2 start − S1 start): ${(stimulus.s2StartTime - stimulus.s1StartTime).toFixed(0)} ms. With the default settings, an S2 that starts at 400 ms or earlier falls in refractory tissue and does not capture.`}
                   />
                   <Slider
                     id="s2-amplitude"
@@ -359,7 +344,7 @@ const TissueModule: React.FC = () => {
                     label="S2 size (side of the square)"
                     value={stimulus.s2Size}
                     min={2}
-                    max={30}
+                    max={MAX_TISSUE_S2_SIZE}
                     step={1}
                     unit="cells"
                     onChange={(v) => dispatch(updateTissueStimulus({ s2Size: v }))}
@@ -506,6 +491,7 @@ const TissueModule: React.FC = () => {
               >
                 Reset all settings to defaults
               </button>
+              <ShareLinkButton getPayload={() => ({ tab: 'tissue', settings: tissueShareFromState(tissueState) })} />
             </div>
           </div>
         </div>
@@ -615,7 +601,7 @@ const TissueModule: React.FC = () => {
             <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
               <h3 className="text-lg font-semibold mb-4">Propagation measurements</h3>
               <PreviousRunNotice running={running} />
-              <div className={`grid grid-cols-1 sm:grid-cols-3 gap-4 ${previousRunClass(running)}`}>
+              <div className={`grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 ${previousRunClass(running)}`}>
                 <div className="bg-gray-50 p-3 rounded">
                   <TipLabel tip={tissueMeasurementTooltips.activationTime} className="text-sm text-gray-500">
                     Latest first activation
@@ -635,7 +621,18 @@ const TissueModule: React.FC = () => {
                     Conduction velocity
                   </TipLabel>
                   <div className="text-xl font-semibold">{metrics.cv !== null ? `${metrics.cv.toFixed(3)} cells/ms` : '–'}</div>
-                  <div className="text-xs text-gray-500">row {metrics.cvRow}, columns {metrics.colA} to {metrics.colB}, first activation</div>
+                  <div className="text-xs text-gray-500">columns {metrics.colA} to {metrics.colB}, first activation, median over {metrics.cvRows} rows</div>
+                </div>
+                <div className="bg-gray-50 p-3 rounded">
+                  <TipLabel tip={tissueMeasurementTooltips.wavelength} className="text-sm text-gray-500">
+                    Wavelength (CV × APD)
+                  </TipLabel>
+                  <div className="text-xl font-semibold">{metrics.wavelength !== null ? `${metrics.wavelength.toFixed(0)} cells` : '–'}</div>
+                  <div className="text-xs text-gray-500">
+                    {metrics.wavelength !== null && metrics.cv !== null && metrics.meanApd !== null
+                      ? `${metrics.cv.toFixed(3)} cells/ms × ${metrics.meanApd.toFixed(1)} ms; the tissue is ${results.cols} cells wide`
+                      : 'needs both a conduction velocity and an APD'}
+                  </div>
                 </div>
               </div>
             </div>

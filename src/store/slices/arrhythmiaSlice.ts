@@ -65,7 +65,21 @@ export const DEFAULT_FIBROSIS_SEED = 12345;
 export const ARRHYTHMIA_S1_START = 1.0;
 /** Frames are saved every 5 ms. */
 export const ARRHYTHMIA_SAVE_INTERVAL = 5;
-const DEFAULT_SCAR: CircleRegion = { row: 50, col: 50, radius: 12 };
+export const DEFAULT_SCAR: CircleRegion = { row: 50, col: 50, radius: 12 };
+export const DEFAULT_ARRHYTHMIA_GRADIENT: ArrhythmiaGradientSettings = { enabled: false, left: 60, right: 100 };
+
+/** Arrhythmia tab settings loaded from a share link (see utils/shareLink.ts). Results are kept. */
+export interface ArrhythmiaSettingsPayload {
+  selectedArrhythmiaType: ArrhythmiaType;
+  cell: Partial<TissueParams>;
+  s1s2Protocol: S1S2Protocol;
+  fibrosisPattern: FibrosisPattern;
+  fibrosisDensity: number;
+  fibrosisSeed: number;
+  scar: CircleRegion;
+  repolarizationGradient: ArrhythmiaGradientSettings;
+  simulationDuration: number;
+}
 
 export const initialS1S2Protocol: S1S2Protocol = {
   s1Amplitude: 1.0,
@@ -86,7 +100,7 @@ const initialState: ArrhythmiaState = {
   fibrosisPattern: FibrosisPattern.NONE,
   fibrosisDensity: 0.0,
   scar: DEFAULT_SCAR,
-  repolarizationGradient: { enabled: false, left: 60, right: 100 },
+  repolarizationGradient: DEFAULT_ARRHYTHMIA_GRADIENT,
   fibrosisSeed: DEFAULT_FIBROSIS_SEED,
   simulationDuration: DEFAULT_ARRHYTHMIA_DURATION,
   results: null,
@@ -141,7 +155,7 @@ export const arrhythmiaSlice = createSlice({
       state.selectedArrhythmiaType = action.payload;
       state.tissueParams = DEFAULT_TISSUE_PARAMS;
       state.simulationDuration = DEFAULT_ARRHYTHMIA_DURATION;
-      state.repolarizationGradient = { enabled: false, left: 60, right: 100 };
+      state.repolarizationGradient = DEFAULT_ARRHYTHMIA_GRADIENT;
       state.scar = DEFAULT_SCAR;
       state.fibrosisSeed = DEFAULT_FIBROSIS_SEED;
 
@@ -171,6 +185,12 @@ export const arrhythmiaSlice = createSlice({
 
     setFibrosisPattern: (state, action: PayloadAction<FibrosisPattern>) => {
       state.fibrosisPattern = action.payload;
+      // A density-based pattern at 0 % would silently give no fibrosis (e.g. after the
+      // Reentry preset). Start it at the Fibrosis Effects default instead.
+      const densityBased = [FibrosisPattern.DIFFUSE, FibrosisPattern.COMPACT, FibrosisPattern.PATCHY];
+      if (densityBased.includes(action.payload) && state.fibrosisDensity === 0) {
+        state.fibrosisDensity = 0.2;
+      }
     },
 
     setFibrosisDensity: (state, action: PayloadAction<number>) => {
@@ -207,6 +227,20 @@ export const arrhythmiaSlice = createSlice({
     resetArrhythmiaState: (state) => {
       return { ...initialState, tissueParams: state.tissueParams };
     },
+
+    /** Replace all settings at once (share link), without loading a type's defaults. */
+    loadArrhythmiaSettings: (state, action: PayloadAction<ArrhythmiaSettingsPayload>) => {
+      const p = action.payload;
+      state.selectedArrhythmiaType = p.selectedArrhythmiaType;
+      state.tissueParams = { ...DEFAULT_TISSUE_PARAMS, ...p.cell };
+      state.s1s2Protocol = { ...p.s1s2Protocol, s1Location: { ...p.s1s2Protocol.s1Location }, s2Location: { ...p.s1s2Protocol.s2Location } };
+      state.fibrosisPattern = p.fibrosisPattern;
+      state.fibrosisDensity = p.fibrosisDensity;
+      state.fibrosisSeed = p.fibrosisSeed;
+      state.scar = { ...p.scar };
+      state.repolarizationGradient = { ...p.repolarizationGradient };
+      state.simulationDuration = p.simulationDuration;
+    },
   },
 });
 
@@ -223,6 +257,7 @@ export const {
   setArrhythmiaResults,
   setCurrentArrhythmiaTimeIndex,
   resetArrhythmiaState,
+  loadArrhythmiaSettings,
 } = arrhythmiaSlice.actions;
 
 export default arrhythmiaSlice.reducer;

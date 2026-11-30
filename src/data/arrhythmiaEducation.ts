@@ -103,6 +103,16 @@ export const arrhythmiaResultTooltips = {
     title: 'Activation times and APD per beat',
     content: `Click a cell to see each of its beats: when it activated (v rising through 0.5) and how long the action potential lasted (until v fell below 0.1, close to APD90). Beats that come early, such as the S2 beat or a reentrant beat, have a shorter APD because the gate h has not fully recovered (restitution).`,
     physiological: 'Comparable to local activation times and APD measured with mapping catheters or optical mapping'
+  },
+  wavelength: {
+    title: 'Wavelength of the S1 wave (cells)',
+    content: `Conduction velocity × APD of the S1 wave, measured as in the Tissue tab: CV from the first activation times at columns 20 and 80 (median over the rows), APD as the mean over all cells of their S1 beat. It is the length of tissue that is still refractory behind the wavefront. A reentry circuit must be longer than the wavelength, or the wave runs into its own refractory tail. The grid is 100 cells wide.`,
+    physiological: 'A short wavelength (slow conduction, short APD) makes reentry easier; drugs that lengthen the APD lengthen the wavelength'
+  },
+  cycleLength: {
+    title: 'Reentry cycle length (ms)',
+    content: `The time for one turn of the reentrant wave: in every re-excited cell, the intervals between its consecutive reentrant beats, then the median. One turn takes at least one APD plus a short recovery, so the cycle length is a little longer than the APD of the reentrant beats (which are shorter than the S1 beat).`,
+    physiological: 'Comparable to the tachycardia cycle length measured during an electrophysiology study'
   }
 };
 

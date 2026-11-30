@@ -46,7 +46,7 @@ const ActionPotentialPlot: React.FC<ActionPotentialPlotProps> = ({
   
   // Identify phases of the Mitchell Schaeffer model action potential
   const identifyPhases = (data: MsResults): APPhase[] => {
-    const { v, h } = data;
+    const { v } = data;
     const phases: APPhase[] = [];
     
     // Find resting state - beginning of data
@@ -128,7 +128,7 @@ const ActionPotentialPlot: React.FC<ActionPotentialPlotProps> = ({
       startIdx: repolarizationEnd,
       endIdx: recoveryEnd,
       color: 'rgba(220, 220, 255, 0.5)',
-      description: 'Recovery period - gates are recovering but cell remains unexcitable'
+      description: 'Recovery - the gate h reopens slowly (τ_open); the cell becomes excitable again as h recovers'
     });
     
     return phases;
@@ -215,7 +215,7 @@ const ActionPotentialPlot: React.FC<ActionPotentialPlotProps> = ({
       .attr('y', 40)
       .attr('fill', 'black')
       .attr('text-anchor', 'middle')
-      .text('Time');
+      .text('Time (ms)');
     
     // Add Y axis for voltage
     g.append('g')
@@ -226,7 +226,7 @@ const ActionPotentialPlot: React.FC<ActionPotentialPlotProps> = ({
       .attr('y', -40)
       .attr('fill', 'steelblue')
       .attr('text-anchor', 'middle')
-      .text('Voltage');
+      .text('v (normalized, 0–1)');
     
     // Add Y axis for gate
     g.append('g')
@@ -238,7 +238,7 @@ const ActionPotentialPlot: React.FC<ActionPotentialPlotProps> = ({
       .attr('y', 40)
       .attr('fill', 'orange')
       .attr('text-anchor', 'middle')
-      .text('Gate variable');
+      .text('Gate h (0–1)');
     
     // Create voltage line
     const voltageLine = d3.line<number>()
@@ -298,7 +298,7 @@ const ActionPotentialPlot: React.FC<ActionPotentialPlotProps> = ({
       .attr('x', 25)
       .attr('y', 4)
       .style('font-size', '12px')
-      .text('Voltage');
+      .text('Voltage v');
     
     // Gate legend
     legend.append('line')
@@ -338,7 +338,7 @@ const ActionPotentialPlot: React.FC<ActionPotentialPlotProps> = ({
       .attr('text-anchor', 'middle')
       .style('font-size', '16px')
       .style('font-weight', 'bold')
-      .text('Mitchell Schaeffer Action Potential');
+      .text('Mitchell-Schaeffer action potential');
     
   }, [data, width, height, comparisonData, showComparison, highlightPhases, tooltip]);
   

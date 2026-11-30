@@ -1,0 +1,123 @@
+import React, { useEffect, useMemo, useRef } from 'react';
+import * as d3 from 'd3';
+import { TissueSimulationResults, cellTrace, getCellBeats, isNonConducting } from '../../models/TissueModel';
+import { ACTIVATION_THRESHOLD, REPOLARIZATION_THRESHOLD } from '../../models/measurements';
+import { TipLabel, Tip } from '../Shared/Controls';
+
+interface CellTracePanelProps {
+  results: TissueSimulationResults;
+  row: number;
+  col: number;
+  /** Tooltip for the per-beat table heading. */
+  tip?: Tip;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * Voltage trace of one grid cell, with each beat's activation time and APD.
+ * Activation = v rising through 0.5; APD = activation to v falling through 0.1 (per beat).
+ */
+const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, tip, width = 560, height = 220 }) => {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const blocked = isNonConducting(results, row, col);
+  const trace = useMemo(() => cellTrace(results, row, col), [results, row, col]);
+  const beats = useMemo(() => getCellBeats(results, row, col), [results, row, col]);
+
+  useEffect(() => {
+    if (!svgRef.current) return;
+    const svg = d3.select(svgRef.current);
+    svg.selectAll('*').remove();
+    if (blocked) return;
+
+    const margin = { top: 10, right: 15, bottom: 40, left: 50 };
+    const w = width - margin.left - margin.right;
+    const h = height - margin.top - margin.bottom;
+    const tMax = trace.time[trace.time.length - 1] || 1;
+    const x = d3.scaleLinear().domain([0, tMax]).range([0, w]);
+    const y = d3.scaleLinear().domain([0, 1.05]).range([h, 0]);
+    const g = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
+
+    // APD spans per beat
+    beats.forEach((b) => {
+      const end = b.apd === null ? tMax : b.activation + b.apd;
+      g.append('rect')
+        .attr('x', x(b.activation))
+        .attr('y', 0)
+        .attr('width', Math.max(1, x(end) - x(b.activation)))
+        .attr('height', h)
+        .attr('fill', 'rgba(219, 39, 119, 0.10)');
+    });
+
+    // Measurement levels
+    [ACTIVATION_THRESHOLD, REPOLARIZATION_THRESHOLD].forEach((level) => {
+      g.append('line')
+        .attr('x1', 0).attr('x2', w)
+        .attr('y1', y(level)).attr('y2', y(level))
+        .attr('stroke', '#9ca3af')
+        .attr('stroke-dasharray', '3,3');
+      g.append('text')
+        .attr('x', w - 2).attr('y', y(level) - 3)
+        .attr('text-anchor', 'end')
+        .style('font-size', '10px')
+        .attr('fill', '#6b7280')
+        .text(`v = ${level}`);
+    });
+
+    const line = d3.line<number>().x((_, i) => x(trace.time[i])).y((d) => y(d));
+    g.append('path').datum(trace.v).attr('fill', 'none').attr('stroke', 'steelblue').attr('stroke-width', 2).attr('d', line);
+
+    g.append('g').attr('transform', `translate(0,${h})`).call(d3.axisBottom(x).ticks(8));
+    g.append('g').call(d3.axisLeft(y).ticks(5));
+    g.append('text').attr('x', w / 2).attr('y', h + 34).attr('text-anchor', 'middle').style('font-size', '12px').text('Time (ms)');
+    g.append('text')
+      .attr('transform', 'rotate(-90)')
+      .attr('x', -h / 2).attr('y', -38)
+      .attr('text-anchor', 'middle')
+      .style('font-size', '12px')
+      .text('v (normalized, 0–1)');
+  }, [trace, beats, blocked, width, height]);
+
+  if (blocked) {
+    return (
+      <p className="text-sm text-gray-600">
+        Cell ({row}, {col}) is non-conducting (obstacle or fibrosis). It is not simulated and never activates.
+      </p>
+    );
+  }
+
+  return (
+    <div>
+      <svg ref={svgRef} width={width} height={height} style={{ maxWidth: '100%' }} />
+      <TipLabel tip={tip} className="block text-sm font-medium text-gray-700 mt-2 mb-1">
+        Beats of cell ({row}, {col})
+      </TipLabel>
+      {beats.length === 0 ? (
+        <p className="text-sm text-gray-600">This cell did not activate (v never rose through 0.5).</p>
+      ) : (
+        <table className="text-sm border-collapse">
+          <thead>
+            <tr className="text-left text-gray-600">
+              <th className="pr-4">Beat</th>
+              <th className="pr-4">Activation (ms)</th>
+              <th className="pr-4">Time since previous activation (ms)</th>
+              <th className="pr-4">APD (ms)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {beats.map((b, i) => (
+              <tr key={i}>
+                <td className="pr-4">{i + 1}</td>
+                <td className="pr-4">{b.activation.toFixed(1)}</td>
+                <td className="pr-4">{i > 0 ? (b.activation - beats[i - 1].activation).toFixed(1) : '–'}</td>
+                <td className="pr-4">{b.apd === null ? 'not repolarized by the end' : b.apd.toFixed(1)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+};
+
+export default CellTracePanel;

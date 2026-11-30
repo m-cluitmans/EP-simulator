@@ -26,8 +26,8 @@ export const arrhythmiaParameterTooltips = {
     physiological: 'Corresponds to the site of a premature beat or an extra stimulus'
   },
   fibrosisDensity: {
-    title: 'Fibrosis density (pattern setting)',
-    content: `Controls how much fibrosis the pattern generator places. It is not the share of tissue that ends up fibrotic: patches overlap, and each pattern uses the setting differently. After generating the pattern, the app reports the actual fibrotic fraction.`,
+    title: 'Fibrosis density (target fraction)',
+    content: `The share of grid cells to make fibrotic, for the diffuse, patchy and compact patterns. The generator adds fibrotic cells until it reaches this share, so the actual fraction ends up close to it. The circular scar ignores this setting: its size is set by the radius. After a run the app reports the actual fibrotic fraction.`,
     physiological: 'Represents the amount of collagen deposition in diseased tissue'
   },
   fibrosisPattern: {
@@ -194,7 +194,7 @@ export const fibrosisEducation = {
         <li><strong>Circular scar:</strong> one disc of set size and position. Useful to study reentry around a single obstacle.</li>
         <li><strong>Interstitial fibrosis:</strong> collagen strands between rows of cells. Not in this model: here a cell is either fully conducting or fully fibrotic.</li>
       </ul>
-      <p>The density setting is not the fibrotic fraction. Compare patterns using the fraction the app reports.</p>
+      <p>The density setting is the target fraction. The app reports the fraction it actually generated: close to the target for diffuse, patchy and compact fibrosis, while the circular scar's size is set by its radius.</p>
     `
   },
   advanced: {
@@ -264,7 +264,7 @@ export const arrhythmiaModuleQuizQuestions: QuizQuestion[] = [
       "Neither; you have to count the cells yourself"
     ],
     correctIndex: 0,
-    explanation: "The density is a setting of the pattern generator. Patches overlap and each pattern uses the setting differently, so the actual fraction can be quite different. The app counts the fibrotic cells after generating the pattern.",
+    explanation: "The density is the target the pattern generator aims for. The generated pattern lands close to it, but not exactly, and the circular scar ignores it (its size is set by the radius). The reported fraction counts the cells that were actually made non-conducting.",
     difficulty: "intermediate" as const
   },
   {

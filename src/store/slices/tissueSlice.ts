@@ -3,7 +3,9 @@ import {
   TissueParams,
   TissueFrame,
   TissueSimulationResults,
+  TissueSimulationRequest,
   DEFAULT_TISSUE_PARAMS,
+  DEFAULT_STIMULUS_WIDTH,
   DEFAULT_TISSUE_DURATION,
   DEFAULT_S2_SIZE
 } from '../../models/TissueModel';
@@ -86,6 +88,41 @@ const initialState: TissueState = {
   repolarizationGradient: { enabled: false, left: 60, right: 100 },
 };
 
+export type { TissueState };
+
+/** The simulation request for the current Tissue tab settings. The Run button sends exactly this. */
+export function buildTissueRequest(state: TissueState): TissueSimulationRequest {
+  const st = state.stimulus;
+  const g = state.repolarizationGradient;
+  return {
+    params: { ...state.params },
+    duration: state.simulationDuration,
+    stimulusType: st.protocol,
+    stimulusParams: {
+      // planar wave (S1 only)
+      startTime: st.s1StartTime,
+      duration: st.s1Duration,
+      amplitude: st.s1Amplitude,
+      width: DEFAULT_STIMULUS_WIDTH,
+      // S1-S2
+      s1StartTime: st.s1StartTime,
+      s1Duration: st.s1Duration,
+      s1Amplitude: st.s1Amplitude,
+      s2StartTime: st.s2StartTime,
+      s2Duration: st.s2Duration,
+      s2Amplitude: st.s2Amplitude,
+      s2Row: st.s2Row,
+      s2Col: st.s2Col,
+      s2Size: st.s2Size,
+    },
+    hasObstacle: state.conductionObstacle,
+    obstacleCenter: { row: state.obstacle.row, col: state.obstacle.col },
+    obstacleRadius: state.obstacle.radius,
+    hasRepolarizationGradient: g.enabled,
+    tauCloseValues: { left: g.left, right: g.right },
+  };
+}
+
 export const tissueSlice = createSlice({
   name: 'tissue',
   initialState,
@@ -145,9 +182,7 @@ export const tissueSlice = createSlice({
       state.repolarizationGradient = { ...state.repolarizationGradient, ...action.payload };
     },
 
-    resetTissueState: (state) => {
-      return { ...initialState, params: state.params };
-    },
+    resetTissueState: () => initialState,
   },
 });
 

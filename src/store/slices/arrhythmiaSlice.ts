@@ -1,6 +1,6 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { TissueParams, DEFAULT_TISSUE_PARAMS } from '../../models/TissueModel';
-import { ArrhythmiaResults, CircleRegion, Rect } from '../../models/ArrhythmiaModel';
+import { ArrhythmiaResults, ArrhythmiaSimulationParams, CircleRegion, Rect } from '../../models/ArrhythmiaModel';
 
 // S1-S2 protocol parameters (times in ms, locations in cells: top-left corner + size)
 export interface S1S2Protocol {
@@ -12,10 +12,6 @@ export interface S1S2Protocol {
   s2Location: Rect;
   /** Time from S1 to S2 (ms). S1 starts at 1 ms, so S2 starts at 1 + couplingInterval. */
   couplingInterval: number;
-  /** @deprecated not used by the simulation (single S1). Remove together with its slider. */
-  s1Count: number;
-  /** @deprecated duplicate of couplingInterval, not used by the simulation. Remove together with its slider. */
-  s1s2Interval: number;
 }
 
 // Different types of arrhythmia mechanisms to demonstrate
@@ -51,17 +47,23 @@ interface ArrhythmiaState {
   /** Centre and radius of the circular scar. */
   scar: CircleRegion;
   repolarizationGradient: ArrhythmiaGradientSettings;
+  /** Seed of the fibrosis pattern generator (same seed + settings = same pattern). */
+  fibrosisSeed: number;
   simulationDuration: number;
   results: ArrhythmiaResults | null;
-  simulationInProgress: boolean;
   currentTimeIndex: number;
-  identifiedReentry: boolean;
-  identifiedBlock: boolean;
 }
 
 /** Default coupling interval: the middle of the measured vulnerable window (370-440 ms). */
 export const DEFAULT_COUPLING_INTERVAL = 400;
 export const DEFAULT_ARRHYTHMIA_DURATION = 1500;
+/** Fibrosis seed of the presets (patchy fibrosis at 20 % with this seed reenters at CI 400 ms). */
+export const DEFAULT_FIBROSIS_SEED = 12345;
+/** S1 always starts at 1 ms. */
+export const ARRHYTHMIA_S1_START = 1.0;
+/** Frames are saved every 5 ms. */
+export const ARRHYTHMIA_SAVE_INTERVAL = 5;
+const DEFAULT_SCAR: CircleRegion = { row: 50, col: 50, radius: 12 };
 
 export const initialS1S2Protocol: S1S2Protocol = {
   s1Amplitude: 1.0,
@@ -72,25 +74,52 @@ export const initialS1S2Protocol: S1S2Protocol = {
   s2Duration: 2.0,
   s2Location: { row: 30, col: 60, width: 20, height: 40 },
   couplingInterval: DEFAULT_COUPLING_INTERVAL,
-  s1Count: 1,
-  s1s2Interval: DEFAULT_COUPLING_INTERVAL,
 };
 
 const initialState: ArrhythmiaState = {
   tissueParams: DEFAULT_TISSUE_PARAMS,
-  s1s2Protocol: initialS1S2Protocol,
+  // The initial type is NORMAL: S1 only (S2 amplitude 0)
+  s1s2Protocol: { ...initialS1S2Protocol, s2Amplitude: 0.0 },
   selectedArrhythmiaType: ArrhythmiaType.NORMAL,
   fibrosisPattern: FibrosisPattern.NONE,
   fibrosisDensity: 0.0,
-  scar: { row: 50, col: 50, radius: 12 },
+  scar: DEFAULT_SCAR,
   repolarizationGradient: { enabled: false, left: 60, right: 100 },
+  fibrosisSeed: DEFAULT_FIBROSIS_SEED,
   simulationDuration: DEFAULT_ARRHYTHMIA_DURATION,
   results: null,
-  simulationInProgress: false,
   currentTimeIndex: 0,
-  identifiedReentry: false,
-  identifiedBlock: false,
 };
+
+export type { ArrhythmiaState };
+
+/**
+ * The simulation request for the current settings. The Run button sends exactly this.
+ * Without S2 (NORMAL type) only S1 is applied.
+ */
+export function buildArrhythmiaRequest(state: ArrhythmiaState): ArrhythmiaSimulationParams {
+  const p = state.s1s2Protocol;
+  const s2On = state.selectedArrhythmiaType !== ArrhythmiaType.NORMAL;
+  const g = state.repolarizationGradient;
+  return {
+    ...state.tissueParams,
+    s1Amplitude: p.s1Amplitude,
+    s1Duration: p.s1Duration,
+    s1StartTime: ARRHYTHMIA_S1_START,
+    s1Location: p.s1Location,
+    s2Amplitude: s2On ? p.s2Amplitude : 0.0,
+    s2Duration: p.s2Duration,
+    s2StartTime: ARRHYTHMIA_S1_START + p.couplingInterval,
+    s2Location: p.s2Location,
+    fibrosisPattern: state.fibrosisPattern,
+    fibrosisDensity: state.fibrosisDensity,
+    fibrosisSeed: state.fibrosisSeed,
+    scar: state.scar,
+    repolarizationGradient: g.enabled ? { left: g.left, right: g.right } : null,
+    simulationDuration: state.simulationDuration,
+    saveInterval: ARRHYTHMIA_SAVE_INTERVAL,
+  };
+}
 
 export const arrhythmiaSlice = createSlice({
   name: 'arrhythmia',
@@ -104,10 +133,14 @@ export const arrhythmiaSlice = createSlice({
       state.s1s2Protocol = { ...state.s1s2Protocol, ...action.payload };
     },
 
+    // Choosing a type loads its full default setup (cell model, protocol, fibrosis, duration)
     setArrhythmiaType: (state, action: PayloadAction<ArrhythmiaType>) => {
       state.selectedArrhythmiaType = action.payload;
+      state.tissueParams = DEFAULT_TISSUE_PARAMS;
       state.simulationDuration = DEFAULT_ARRHYTHMIA_DURATION;
-      state.repolarizationGradient = { ...state.repolarizationGradient, enabled: false };
+      state.repolarizationGradient = { enabled: false, left: 60, right: 100 };
+      state.scar = DEFAULT_SCAR;
+      state.fibrosisSeed = DEFAULT_FIBROSIS_SEED;
 
       switch (action.payload) {
         case ArrhythmiaType.NORMAL:
@@ -141,6 +174,10 @@ export const arrhythmiaSlice = createSlice({
       state.fibrosisDensity = Math.max(0, Math.min(1, action.payload));
     },
 
+    setFibrosisSeed: (state, action: PayloadAction<number>) => {
+      state.fibrosisSeed = Math.max(0, Math.floor(action.payload));
+    },
+
     setScar: (state, action: PayloadAction<Partial<CircleRegion>>) => {
       state.scar = { ...state.scar, ...action.payload };
     },
@@ -158,20 +195,8 @@ export const arrhythmiaSlice = createSlice({
       state.currentTimeIndex = 0;
     },
 
-    setArrhythmiaSimulationStatus: (state, action: PayloadAction<boolean>) => {
-      state.simulationInProgress = action.payload;
-    },
-
     setCurrentArrhythmiaTimeIndex: (state, action: PayloadAction<number>) => {
       state.currentTimeIndex = action.payload;
-    },
-
-    identifyReentry: (state, action: PayloadAction<boolean>) => {
-      state.identifiedReentry = action.payload;
-    },
-
-    identifyBlock: (state, action: PayloadAction<boolean>) => {
-      state.identifiedBlock = action.payload;
     },
 
     resetArrhythmiaState: (state) => {
@@ -186,14 +211,12 @@ export const {
   setArrhythmiaType,
   setFibrosisPattern,
   setFibrosisDensity,
+  setFibrosisSeed,
   setScar,
   setArrhythmiaGradient,
   setArrhythmiaDuration,
   setArrhythmiaResults,
-  setArrhythmiaSimulationStatus,
   setCurrentArrhythmiaTimeIndex,
-  identifyReentry,
-  identifyBlock,
   resetArrhythmiaState,
 } = arrhythmiaSlice.actions;
 

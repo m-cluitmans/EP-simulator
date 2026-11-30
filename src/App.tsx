@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Provider } from 'react-redux';
 import { store } from './store';
 import './App.css';
@@ -29,13 +29,13 @@ function App() {
   const [activeTab, setActiveTab] = useState<AppTab>(AppTab.HOME);
   
   // Run a simple simulation for initial display
-  const initialSimulation = applyStimulus(
+  const initialSimulation = useMemo(() => applyStimulus(
     DEFAULT_MS_PARAMS,
-    1.0,    // stimulus amplitude
-    1.0,    // stimulus duration
-    5.0,    // stimulus start time
-    50      // timespan
-  );
+    1.0,    // stimulus amplitude (normalized voltage per ms)
+    1.0,    // stimulus duration (ms)
+    5.0,    // stimulus start time (ms)
+    400     // simulated time (ms): long enough for a full action potential
+  ), []);
   
   // Render appropriate content based on active tab
   const renderContent = () => {
@@ -55,7 +55,7 @@ function App() {
                 onClick={() => setActiveTab(AppTab.CELL)}
               >
                 <h3 className="text-xl font-semibold text-primary mb-2">Single Cell Electrophysiology</h3>
-                <p>Explore action potential generation and ion channel dynamics in a single cardiac cell.</p>
+                <p>See how a single cardiac cell produces an action potential and how each model parameter shapes it.</p>
               </div>
               <div 
                 className="bg-white rounded-lg shadow-lg p-6 cursor-pointer hover:shadow-xl transition-shadow"

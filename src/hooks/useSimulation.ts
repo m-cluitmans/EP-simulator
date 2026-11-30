@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { CellSimulationRequest, MsResults, runCellRequest } from '../models/MitchellSchaefferModel';
 import { TissueSimulationRequest, TissueSimulationResults, runTissueRequest } from '../models/TissueModel';
 import { ArrhythmiaSimulationParams, ArrhythmiaResults, simulateArrhythmia } from '../models/ArrhythmiaModel';
+import { createSimulationWorker } from './createSimulationWorker';
 
 /**
  * Status of the simulation
@@ -33,8 +34,6 @@ interface SimulationWorkerMessage {
   payload?: unknown;
   error?: string;
 }
-
-const isWebWorkerSupported = typeof Worker !== 'undefined';
 
 /** A run counts as stalled when the worker has been silent this long (ms). */
 const STALL_TIMEOUT = 15000;
@@ -144,14 +143,7 @@ export function useSimulation<P extends object, R>(
     startTimeRef.current = Date.now();
     updateStatus(SimulationStatus.RUNNING);
 
-    let worker: Worker | null = null;
-    if (isWebWorkerSupported) {
-      try {
-        worker = new Worker(new URL('../workers/simulationWorker.ts', import.meta.url), { type: 'module' });
-      } catch (err) {
-        worker = null;
-      }
-    }
+    const worker = createSimulationWorker();
 
     if (!worker) {
       runInMainThread(params, runId);

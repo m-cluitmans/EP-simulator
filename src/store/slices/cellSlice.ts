@@ -1,8 +1,33 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { MsParams, MsResults, DEFAULT_MS_PARAMS, MS_CELL_PRESETS } from '../../models/MitchellSchaefferModel';
+import { MsParams, MsResults, DEFAULT_MS_PARAMS, MS_CELL_PRESETS, CellSimulationRequest } from '../../models/MitchellSchaefferModel';
+
+/** Stimulus settings of the Cell tab (times in ms, amplitude in normalized voltage per ms). */
+export interface CellStimulusSettings {
+  amplitude: number;
+  duration: number;
+  startTime: number;
+  /** Simulated time (ms). */
+  timeSpan: number;
+  s2Enabled: boolean;
+  s2Amplitude: number;
+  s2Duration: number;
+  s2StartTime: number;
+}
+
+export const DEFAULT_CELL_STIMULUS: CellStimulusSettings = {
+  amplitude: 1.0,
+  duration: 1.0,
+  startTime: 5.0,
+  timeSpan: 500,
+  s2Enabled: false,
+  s2Amplitude: 1.0,
+  s2Duration: 1.0,
+  s2StartTime: 250.0,
+};
 
 interface CellState {
   params: MsParams;
+  stimulus: CellStimulusSettings;
   results: MsResults | null;
   simulationInProgress: boolean;
   selectedPreset: string;
@@ -13,7 +38,6 @@ interface CellState {
 // Preset names (keys of MS_CELL_PRESETS)
 export const CELL_PRESETS = {
   NORMAL: 'Normal Cell',
-  SLOW_CONDUCTION: 'Slow Conduction',
   LONG_APD: 'Long APD',
   SHORT_APD: 'Short APD',
   REDUCED_EXCITABILITY: 'Reduced Excitability',
@@ -21,6 +45,7 @@ export const CELL_PRESETS = {
 
 const initialState: CellState = {
   params: DEFAULT_MS_PARAMS,
+  stimulus: DEFAULT_CELL_STIMULUS,
   results: null,
   simulationInProgress: false,
   selectedPreset: CELL_PRESETS.NORMAL,
@@ -28,12 +53,38 @@ const initialState: CellState = {
   showComparison: false,
 };
 
+export type { CellState };
+
+/** The simulation request for the current Cell tab settings. The Run button sends exactly this. */
+export function buildCellRequest(state: CellState): CellSimulationRequest {
+  const st = state.stimulus;
+  return {
+    params: { ...state.params },
+    timeSpan: st.timeSpan,
+    initialV: 0,
+    initialH: 1,
+    stimulusFn: {
+      amplitude: st.amplitude,
+      duration: st.duration,
+      start: st.startTime,
+      s2Enabled: st.s2Enabled,
+      s2Amplitude: st.s2Amplitude,
+      s2Duration: st.s2Duration,
+      s2Start: st.s2StartTime,
+    },
+  };
+}
+
 export const cellSlice = createSlice({
   name: 'cell',
   initialState,
   reducers: {
     updateParameters: (state, action: PayloadAction<Partial<MsParams>>) => {
       state.params = { ...state.params, ...action.payload };
+    },
+
+    updateCellStimulus: (state, action: PayloadAction<Partial<CellStimulusSettings>>) => {
+      state.stimulus = { ...state.stimulus, ...action.payload };
     },
 
     setResults: (state, action: PayloadAction<MsResults>) => {
@@ -72,6 +123,7 @@ export const cellSlice = createSlice({
 
 export const {
   updateParameters,
+  updateCellStimulus,
   setResults,
   setSimulationStatus,
   applyPreset,

@@ -1,0 +1,182 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { RGBColor } from '../../utils/colorScales';
+
+/** Colour of cells without a value (never activated, or no completed beat). */
+export const NO_VALUE_RGB: [number, number, number] = [225, 225, 225];
+/** Colour of non-conducting cells (obstacle, fibrosis, scar). */
+export const NON_CONDUCTING_RGB: [number, number, number] = [70, 70, 70];
+
+/** Numeric colour scale: value in [min, max] -> [r, g, b], spread evenly over the stops. */
+export function rgbScale(min: number, max: number, stops: RGBColor[]): (value: number) => [number, number, number] {
+  const span = max - min || 1;
+  return (value: number) => {
+    const t = Math.max(0, Math.min(1, (value - min) / span)) * (stops.length - 1);
+    const i = Math.min(stops.length - 2, Math.floor(t));
+    const f = t - i;
+    const a = stops[i];
+    const b = stops[i + 1];
+    return [a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f];
+  };
+}
+
+/** CSS gradient for a legend bar. */
+export function cssGradient(stops: RGBColor[]): string {
+  return `linear-gradient(to right, ${stops.map((s) => `rgb(${s.r},${s.g},${s.b})`).join(', ')})`;
+}
+
+/**
+ * RGBA pixels (one per cell) for a grid.
+ * @param valueAt value of cell index i (row * cols + col)
+ * @param hasValue false for cells without a value (shown light grey)
+ * @param nonConducting 1 for non-conducting cells (shown dark grey)
+ */
+export function gridPixels(
+  n: number,
+  valueAt: (i: number) => number,
+  scale: (v: number) => [number, number, number],
+  hasValue: (v: number) => boolean = () => true,
+  nonConducting?: Uint8Array | null
+): Uint8ClampedArray {
+  const px = new Uint8ClampedArray(n * 4);
+  for (let i = 0; i < n; i++) {
+    let c: [number, number, number];
+    if (nonConducting && nonConducting[i]) c = NON_CONDUCTING_RGB;
+    else {
+      const v = valueAt(i);
+      c = hasValue(v) ? scale(v) : NO_VALUE_RGB;
+    }
+    px[4 * i] = c[0];
+    px[4 * i + 1] = c[1];
+    px[4 * i + 2] = c[2];
+    px[4 * i + 3] = 255;
+  }
+  return px;
+}
+
+export interface GridOutline {
+  row: number;    // top row
+  col: number;    // left column
+  width: number;  // columns
+  height: number; // rows
+  color: string;
+  label?: string;
+}
+
+export interface GridMarker {
+  row: number;
+  col: number;
+  color: string;
+  shape: 'circle' | 'cross';
+}
+
+interface GridCanvasProps {
+  rows: number;
+  cols: number;
+  /** Size of the drawn grid in CSS pixels (longest side). */
+  size?: number;
+  pixels: Uint8ClampedArray;
+  outlines?: GridOutline[];
+  markers?: GridMarker[];
+  selectedCell?: { row: number; col: number } | null;
+  onCellClick?: (row: number, col: number) => void;
+  /** Text shown under the grid for the hovered cell. */
+  describeCell?: (row: number, col: number) => string;
+}
+
+/** Draws a rows x cols grid of coloured cells, with outlines, markers and click/hover. */
+const GridCanvas: React.FC<GridCanvasProps> = ({
+  rows, cols, size = 500, pixels, outlines = [], markers = [], selectedCell, onCellClick, describeCell
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [hover, setHover] = useState<{ row: number; col: number } | null>(null);
+
+  const cellPx = Math.max(1, Math.floor(size / Math.max(rows, cols)));
+  const width = cols * cellPx;
+  const height = rows * cellPx;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || pixels.length !== rows * cols * 4) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Paint the cells at one pixel each, then scale up without smoothing
+    const off = document.createElement('canvas');
+    off.width = cols;
+    off.height = rows;
+    const offCtx = off.getContext('2d');
+    if (!offCtx) return;
+    offCtx.putImageData(new ImageData(new Uint8ClampedArray(pixels), cols, rows), 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(off, 0, 0, width, height);
+
+    ctx.lineWidth = 2;
+    outlines.forEach((o) => {
+      ctx.strokeStyle = o.color;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(o.col * cellPx, o.row * cellPx, o.width * cellPx, o.height * cellPx);
+      ctx.setLineDash([]);
+      if (o.label) {
+        ctx.font = 'bold 12px Arial';
+        ctx.fillStyle = o.color;
+        ctx.fillText(o.label, o.col * cellPx + 3, o.row * cellPx + 13);
+      }
+    });
+
+    markers.forEach((m) => {
+      const x = (m.col + 0.5) * cellPx;
+      const y = (m.row + 0.5) * cellPx;
+      const r = Math.max(4, cellPx * 1.5);
+      ctx.strokeStyle = m.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (m.shape === 'circle') {
+        ctx.arc(x, y, r, 0, 2 * Math.PI);
+      } else {
+        ctx.moveTo(x - r, y - r);
+        ctx.lineTo(x + r, y + r);
+        ctx.moveTo(x + r, y - r);
+        ctx.lineTo(x - r, y + r);
+      }
+      ctx.stroke();
+    });
+
+    if (selectedCell) {
+      ctx.strokeStyle = 'rgba(255, 215, 0, 1)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(selectedCell.col * cellPx - 2, selectedCell.row * cellPx - 2, cellPx + 4, cellPx + 4);
+    }
+  }, [pixels, rows, cols, cellPx, width, height, outlines, markers, selectedCell]);
+
+  const cellAt = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const col = Math.floor(((e.clientX - rect.left) / rect.width) * cols);
+    const row = Math.floor(((e.clientY - rect.top) / rect.height) * rows);
+    if (row < 0 || row >= rows || col < 0 || col >= cols) return null;
+    return { row, col };
+  };
+
+  return (
+    <div>
+      <canvas
+        ref={canvasRef}
+        width={width}
+        height={height}
+        style={{ width, maxWidth: '100%', height: 'auto' }}
+        className="border border-gray-300 cursor-crosshair block"
+        onMouseMove={(e) => setHover(cellAt(e))}
+        onMouseLeave={() => setHover(null)}
+        onClick={(e) => {
+          const c = cellAt(e);
+          if (c && onCellClick) onCellClick(c.row, c.col);
+        }}
+      />
+      <div className="text-xs text-gray-600 mt-1 h-4">
+        {hover && describeCell ? describeCell(hover.row, hover.col) : onCellClick ? 'Click a cell to see its action potential.' : ''}
+      </div>
+    </div>
+  );
+};
+
+export default GridCanvas;

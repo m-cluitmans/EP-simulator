@@ -10,7 +10,7 @@ It is meant as a simple alternative to research tools such as openCARP. It aims 
 
 ## Modules
 
-- **Cell:** one cell's action potential. Change the model parameters and the stimulus, give a premature S2 stimulus, and see the APD, the upstroke and the gate variable h. Presets show a normal cell and variants with slow conduction, long APD, short APD and reduced excitability.
+- **Cell:** one cell's action potential. Change the model parameters and the stimulus, give a premature S2 stimulus, and see the APD, the upstroke and the gate variable h. Presets show a normal cell and variants with a long APD, a short APD and reduced excitability.
 - **Tissue:** propagation in a 2D sheet. Shows voltage, activation-time and APD maps, and the action potential of any cell you click. You can set the coupling (diffusion coefficient), an S1-S2 protocol with a chosen S2 location, a circular obstacle (centre and radius), and a left-to-right repolarization gradient.
 - **Arrhythmia:** reentry with an S1-S2 protocol. S1 is a planar wave from the left edge; S2 is given behind it at a chosen coupling interval and location. You can add fibrosis (diffuse, patchy, compact or a circular scar) and a repolarization gradient. The app reports the actual fibrotic fraction, activation times and APD per beat for each cell, and flags reentry and unidirectional block.
 

@@ -32,13 +32,14 @@ describe('Cell presets', () => {
     expect(normal).toBeLessThan(180);
   });
 
-  test('Reduced Excitability needs a larger stimulus than Normal Cell (and Slow Conduction)', () => {
+  test('Reduced Excitability needs a larger stimulus than Normal Cell', () => {
     const normal = findMinimumStimulus(MS_CELL_PRESETS['Normal Cell']);
-    const slow = findMinimumStimulus(MS_CELL_PRESETS['Slow Conduction']);
     const reduced = findMinimumStimulus(MS_CELL_PRESETS['Reduced Excitability']);
     expect(reduced).toBeGreaterThan(normal * 1.5);
-    expect(reduced).toBeGreaterThan(slow);
-    expect(slow).toBeGreaterThan(normal);
+  });
+
+  test('the presets are exactly Normal Cell, Long APD, Short APD and Reduced Excitability', () => {
+    expect(Object.keys(MS_CELL_PRESETS)).toEqual(['Normal Cell', 'Long APD', 'Short APD', 'Reduced Excitability']);
   });
 
   test('Long and Short APD presets do not change excitability', () => {

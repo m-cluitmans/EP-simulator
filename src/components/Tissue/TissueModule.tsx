@@ -3,8 +3,10 @@ import { useDispatch, useSelector } from 'react-redux';
 import {
   MAX_DIFFUSION,
   MIN_DIFFUSION,
-  DEFAULT_STIMULUS_WIDTH
+  DEFAULT_STIMULUS_WIDTH,
+  markDisc
 } from '../../models/TissueModel';
+import { voltageColorStops } from '../../utils/colorScales';
 import { measureWave } from '../../models/wavelength';
 import { RootState } from '../../store';
 import {
@@ -27,8 +29,8 @@ import { useTissueSimulation, SimulationStatus } from '../../hooks/useSimulation
 import { useFramePlayer } from '../../hooks/useFramePlayer';
 import TissueVisualization from './TissueVisualization';
 import CellTracePanel from '../common/CellTracePanel';
-import { GridOutline } from '../common/GridCanvas';
-import SimulationProgress from '../common/SimulationProgress';
+import GridCanvas, { GridCell, GridOutline, gridPixels, rgbScale } from '../common/GridCanvas';
+import RunBar from '../common/RunBar';
 import ShareLinkButton from '../common/ShareLinkButton';
 import { tissueShareFromState } from '../../utils/shareLink';
 import PreviousRunNotice, { previousRunClass } from '../common/PreviousRunNotice';
@@ -46,6 +48,20 @@ import { cellParameterTooltips, stimulusParameterTooltips } from '../../data/cel
 
 /** Time the S2 wave needs after S2 to cross the default tissue (ms); used for the duration hint. */
 const S2_CROSSING_TIME = 350;
+
+/** What the mouse does on the map in the S1-S2 protocol. */
+type MouseMode = 'drawS2' | 'inspect';
+
+const clampTo = (v: number, max: number) => Math.max(0, Math.min(max, v));
+
+type Square = { row: number; col: number; size: number };
+const sameSquare = (a: Square, b: Square) => a.row === b.row && a.col === b.col && a.size === b.size;
+
+/** Outline of a square of side `size` centred on (row, col), as the engine places it. */
+const squareOutline = (s: Square, color: string, label: string, dashed: boolean): GridOutline => {
+  const half = Math.floor(s.size / 2);
+  return { row: s.row - half, col: s.col - half, width: s.size, height: s.size, color, label, dashed };
+};
 
 const TissueModule: React.FC = () => {
   const dispatch = useDispatch();
@@ -66,6 +82,7 @@ const TissueModule: React.FC = () => {
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
   const [isAnimating, setIsAnimating] = useState(false);
   const [fps, setFps] = useState(20);
+  const [mouseMode, setMouseMode] = useState<MouseMode>('drawS2');
 
   const {
     status,
@@ -113,6 +130,7 @@ const TissueModule: React.FC = () => {
 
   const setProtocol = (protocol: 'planar' | 's1s2') => {
     dispatch(updateTissueStimulus({ protocol }));
+    if (protocol === 's1s2') setMouseMode('drawS2');
     // The S2 wave needs time to cross the tissue
     if (protocol === 's1s2' && simulationDuration < stimulus.s2StartTime + S2_CROSSING_TIME) {
       dispatch(setTissueSimulationDuration(Math.ceil((stimulus.s2StartTime + S2_CROSSING_TIME) / 100) * 100));
@@ -126,6 +144,28 @@ const TissueModule: React.FC = () => {
     dispatch(resetTissueState());
   };
 
+  const s1s2 = stimulus.protocol === 's1s2';
+  const drawingS2 = s1s2 && mouseMode === 'drawS2';
+  const { s2Row, s2Col, s2Size } = stimulus;
+
+  /** Drag on the map: a square from the start cell to the pointer; a click moves S2 there (same size). */
+  const handleS2Drag = (start: GridCell, current: GridCell) => {
+    if (start.row === current.row && start.col === current.col) {
+      dispatch(updateTissueStimulus({ s2Row: start.row, s2Col: start.col }));
+      return;
+    }
+    const span = Math.max(Math.abs(current.row - start.row), Math.abs(current.col - start.col)) + 1;
+    const side = Math.max(2, Math.min(MAX_TISSUE_S2_SIZE, span));
+    const top = current.row >= start.row ? start.row : start.row - side + 1;
+    const left = current.col >= start.col ? start.col : start.col - side + 1;
+    const half = Math.floor(side / 2);
+    dispatch(updateTissueStimulus({
+      s2Size: side,
+      s2Row: clampTo(top + half, params.rows - 1),
+      s2Col: clampTo(left + half, params.cols - 1)
+    }));
+  };
+
   const outlines = useMemo<GridOutline[]>(() => {
     if (!shownRequest || !results) return [];
     const list: GridOutline[] = [];
@@ -134,12 +174,28 @@ const TissueModule: React.FC = () => {
       list.push({ row: 0, col: 0, width, height: results.rows, color: '#1d4ed8', label: 'S1' });
     }
     const sp = shownRequest.stimulusParams;
+    let shownS2: Square | null = null;
     if (shownRequest.stimulusType === 's1s2' && sp && sp.s2Row !== undefined && sp.s2Col !== undefined && sp.s2Size !== undefined) {
-      const half = Math.floor(sp.s2Size / 2);
-      list.push({ row: sp.s2Row - half, col: sp.s2Col - half, width: sp.s2Size, height: sp.s2Size, color: '#047857', label: 'S2' });
+      shownS2 = { row: sp.s2Row, col: sp.s2Col, size: sp.s2Size };
+      list.push(squareOutline(shownS2, '#047857', 'S2', true));
     }
+    // The S2 of the next run, when it differs from the run shown
+    const planned = { row: s2Row, col: s2Col, size: s2Size };
+    if (s1s2 && (!shownS2 || !sameSquare(shownS2, planned))) list.push(squareOutline(planned, '#ea580c', 'S2 next run', false));
     return list;
-  }, [shownRequest, results]);
+  }, [shownRequest, results, s1s2, s2Row, s2Col, s2Size]);
+
+  // Before the first run: an empty tissue with the obstacle, S1 and S2 of the current settings,
+  // so S2 can be drawn straight away
+  const preview = useMemo(() => {
+    const { rows, cols } = params;
+    const mask = new Uint8Array(rows * cols);
+    if (conductionObstacle) markDisc(mask, rows, cols, obstacle.row, obstacle.col, obstacle.radius);
+    const pixels = gridPixels(rows * cols, () => 0, rgbScale(0, 1, voltageColorStops), () => true, mask);
+    const list: GridOutline[] = [{ row: 0, col: 0, width: DEFAULT_STIMULUS_WIDTH, height: rows, color: '#1d4ed8', label: 'S1' }];
+    if (s1s2) list.push(squareOutline({ row: s2Row, col: s2Col, size: s2Size }, '#ea580c', 'S2', false));
+    return { rows, cols, pixels, outlines: list };
+  }, [params, conductionObstacle, obstacle, s1s2, s2Row, s2Col, s2Size]);
 
   const metrics = useMemo(() => {
     if (!results) return null;
@@ -162,7 +218,6 @@ const TissueModule: React.FC = () => {
     return { maxAt, activated, conducting, ...wave };
   }, [results]);
 
-  const s1s2 = stimulus.protocol === 's1s2';
   const durationTooShort = s1s2 && simulationDuration < stimulus.s2StartTime + S2_CROSSING_TIME;
 
   return (
@@ -285,6 +340,9 @@ const TissueModule: React.FC = () => {
               {s1s2 && (
                 <div className="space-y-4 border-t pt-4">
                   <h4 className="font-medium text-gray-700">S2: square stimulus</h4>
+                  <p className="text-xs text-gray-600">
+                    Draw S2 on the map (drag a square, or click to move it), or set it with the sliders below.
+                  </p>
                   <Slider
                     id="s2-start"
                     label="S2 start time"
@@ -472,20 +530,6 @@ const TissueModule: React.FC = () => {
             <h3 className="text-lg font-semibold mb-4">Simulation</h3>
             <div className="space-y-3">
               <button
-                onClick={runTissueSimulation}
-                className="w-full bg-primary text-white px-4 py-2 rounded hover:bg-blue-700 transition-colors disabled:bg-gray-400"
-                disabled={running}
-              >
-                {running ? 'Simulating...' : 'Run Simulation'}
-              </button>
-              <SimulationProgress
-                status={status}
-                progress={progress}
-                estimatedTimeRemaining={estimatedTimeRemaining}
-                error={error}
-                onCancel={cancelSimulation}
-              />
-              <button
                 onClick={resetAll}
                 className="w-full bg-gray-200 px-4 py-2 rounded hover:bg-gray-300 transition-colors"
               >
@@ -499,6 +543,14 @@ const TissueModule: React.FC = () => {
         {/* Visualization Panel */}
         <div className="lg:col-span-2">
           <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
+            <RunBar
+              onRun={runTissueSimulation}
+              status={status}
+              progress={progress}
+              estimatedTimeRemaining={estimatedTimeRemaining}
+              error={error}
+              onCancel={cancelSimulation}
+            />
             <div className="flex flex-wrap justify-between items-center mb-4 gap-2">
               <h3 className="text-lg font-semibold">Tissue</h3>
               <div className="flex space-x-2">
@@ -517,6 +569,23 @@ const TissueModule: React.FC = () => {
                 ))}
               </div>
             </div>
+            {s1s2 && (
+              <div className="flex flex-wrap items-center gap-2 mb-3 text-sm">
+                <span className="text-gray-700">Mouse on the map:</span>
+                {([
+                  { mode: 'drawS2', label: 'Draw S2' },
+                  { mode: 'inspect', label: "Show a cell's action potential" }
+                ] as { mode: MouseMode; label: string }[]).map(({ mode, label }) => (
+                  <button
+                    key={mode}
+                    className={`px-3 py-1 rounded ${mouseMode === mode ? 'bg-orange-600 text-white' : 'bg-gray-200 hover:bg-gray-300'}`}
+                    onClick={() => setMouseMode(mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             {results && <PreviousRunNotice running={running} />}
             <div className={previousRunClass(running)}>
 
@@ -578,10 +647,23 @@ const TissueModule: React.FC = () => {
                 selectedCell={selectedCell}
                 onCellClick={(row, col) => setSelectedCell({ row, col })}
                 outlines={outlines}
+                onDrag={drawingS2 ? handleS2Drag : undefined}
+                idleHint={drawingS2 ? 'Drag to draw the S2 square; a click moves S2 to that cell.' : undefined}
               />
             ) : (
-              <div className="flex items-center justify-center h-96 bg-gray-100 rounded">
-                <p className="text-gray-500">Run a simulation to see tissue activity</p>
+              <div className="flex flex-col items-center">
+                <GridCanvas
+                  rows={preview.rows}
+                  cols={preview.cols}
+                  size={500}
+                  pixels={preview.pixels}
+                  outlines={preview.outlines}
+                  describeCell={(row, col) => `Row ${row}, column ${col}`}
+                  onDrag={drawingS2 ? handleS2Drag : undefined}
+                  idleHint={drawingS2
+                    ? 'Drag to draw the S2 square; a click moves S2 to that cell. Then press Run Simulation.'
+                    : 'Press Run Simulation to see tissue activity.'}
+                />
               </div>
             )}
             </div>

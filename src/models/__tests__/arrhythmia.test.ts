@@ -152,13 +152,13 @@ describe('Arrhythmia analysis details', () => {
 });
 
 describe('Arrhythmia: slow conduction and fibrosis defaults', () => {
-  test('Reduced Excitability: an S2 that does not propagate is not reported as reentry', () => {
+  test('tau_in 0.6 (reduced excitability): an S2 that does not propagate is not reported as reentry', () => {
     const r = simulateArrhythmia(reentryPreset({ tau_in: 0.6, couplingInterval: 515, simulationDuration: 1500 }));
     expect(r.s2.outcome).toBe('no-capture');
     expect(r.reentryDetected).toBe(false);
   });
 
-  test('Reduced Excitability: S2 at 540 ms gives unidirectional block and reentry', () => {
+  test('tau_in 0.6 (reduced excitability): S2 at 540 ms gives unidirectional block and reentry', () => {
     const r = simulateArrhythmia(reentryPreset({ tau_in: 0.6, couplingInterval: 540, simulationDuration: 1500 }));
     expect(r.s2.outcome).toBe('unidirectional-block');
     expect(r.reentryDetected).toBe(true);

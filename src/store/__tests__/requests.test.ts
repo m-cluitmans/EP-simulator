@@ -39,11 +39,11 @@ describe('Cell tab request', () => {
     expect(r.time[r.time.length - 1]).toBeGreaterThan(799);
   });
 
-  test('Reduced Excitability does not fire at a stimulus that fires the Normal Cell', () => {
+  test('tau_in 0.6 does not fire at a stimulus that fires the Normal Cell', () => {
     let state = cellReducer(undefined, init);
     state = cellReducer(state, updateCellStimulus({ amplitude: 0.08, duration: 1 }));
     expect(calculateBeats(runCellRequest(buildCellRequest(state)))).toHaveLength(1);
-    state = cellReducer(state, updateParameters(MS_CELL_PRESETS['Reduced Excitability']));
+    state = cellReducer(state, updateParameters({ tau_in: 0.6 }));
     expect(calculateBeats(runCellRequest(buildCellRequest(state)))).toHaveLength(0);
   });
 

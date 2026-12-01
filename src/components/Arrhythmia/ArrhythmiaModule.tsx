@@ -23,7 +23,7 @@ import { measureWave, reentryCycleLength } from '../../models/wavelength';
 import ArrhythmiaVisualization from './ArrhythmiaVisualization';
 import S1S2Controls from './S1S2Controls';
 import CellTracePanel from '../common/CellTracePanel';
-import SimulationProgress from '../common/SimulationProgress';
+import RunBar from '../common/RunBar';
 import ShareLinkButton from '../common/ShareLinkButton';
 import { arrhythmiaShareFromState } from '../../utils/shareLink';
 import PreviousRunNotice, { previousRunClass } from '../common/PreviousRunNotice';
@@ -412,20 +412,6 @@ const ArrhythmiaModule: React.FC = () => {
                 onChange={(v) => dispatch(setArrhythmiaDuration(v))}
                 hint="Reentry needs time to develop: 1500 ms shows several turns."
               />
-              <button
-                onClick={runArrhythmiaSimulation}
-                className="w-full bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-700 transition-colors disabled:bg-gray-400"
-                disabled={running}
-              >
-                {running ? 'Simulating...' : 'Run Simulation'}
-              </button>
-              <SimulationProgress
-                status={status}
-                progress={progress}
-                estimatedTimeRemaining={estimatedTimeRemaining}
-                error={error}
-                onCancel={cancelSimulation}
-              />
               <ShareLinkButton getPayload={() => ({ tab: 'arrhythmia', settings: arrhythmiaShareFromState(arrState) })} />
             </div>
           </div>
@@ -434,6 +420,14 @@ const ArrhythmiaModule: React.FC = () => {
         {/* Visualization and results */}
         <div className="lg:col-span-2">
           <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
+            <RunBar
+              onRun={runArrhythmiaSimulation}
+              status={status}
+              progress={progress}
+              estimatedTimeRemaining={estimatedTimeRemaining}
+              error={error}
+              onCancel={cancelSimulation}
+            />
             <h3 className="text-lg font-semibold mb-4">Arrhythmia visualization</h3>
             {results && shownRequest && <PreviousRunNotice running={running} />}
 

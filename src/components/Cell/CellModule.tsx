@@ -19,7 +19,7 @@ import {
 } from '../../store/slices/cellSlice';
 import ActionPotentialPlot from './ActionPotentialPlot';
 import { useCellSimulation, SimulationStatus } from '../../hooks/useSimulation';
-import SimulationProgress from '../common/SimulationProgress';
+import RunBar from '../common/RunBar';
 import ShareLinkButton from '../common/ShareLinkButton';
 import { cellShareFromState } from '../../utils/shareLink';
 import PreviousRunNotice, { previousRunClass } from '../common/PreviousRunNotice';
@@ -247,24 +247,6 @@ const CellModule: React.FC = () => {
             </div>
 
             <div className="mt-4">
-              <button
-                onClick={runCurrentSimulation}
-                disabled={status === SimulationStatus.RUNNING}
-                className="w-full bg-primary text-white px-4 py-2 rounded hover:bg-blue-700 transition-colors disabled:bg-gray-400"
-              >
-                {status === SimulationStatus.RUNNING ? 'Simulating...' : 'Run Simulation'}
-              </button>
-            </div>
-            <div className="mt-3">
-              <SimulationProgress
-                status={status}
-                progress={progress}
-                estimatedTimeRemaining={estimatedTimeRemaining}
-                error={error}
-                onCancel={cancelSimulation}
-              />
-            </div>
-            <div className="mt-3">
               <ShareLinkButton getPayload={() => ({ tab: 'cell', settings: cellShareFromState(cellState) })} />
             </div>
           </div>
@@ -317,6 +299,14 @@ const CellModule: React.FC = () => {
         {/* Action Potential Visualization */}
         <div className="lg:col-span-2">
           <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
+            <RunBar
+              onRun={runCurrentSimulation}
+              status={status}
+              progress={progress}
+              estimatedTimeRemaining={estimatedTimeRemaining}
+              error={error}
+              onCancel={cancelSimulation}
+            />
             <h3 className="text-lg font-semibold mb-4">Mitchell-Schaeffer action potential</h3>
 
             {results ? (

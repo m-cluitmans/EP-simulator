@@ -213,12 +213,11 @@ export function findMinimumStimulus(params: MsCellParams, duration: number = 1.0
  * Cell presets. The name of each preset matches its measured effect
  * (see the tests in src/models/__tests__).
  *
- * - Reduced Excitability reduces the inward current (larger tau_in): slower
- *   upstroke, higher stimulus threshold, slower conduction in tissue and a
- *   somewhat shorter APD. (There is no separate "slow conduction" cell preset:
- *   conduction speed in tissue is set mainly by the diffusion coefficient D.)
  * - Long APD / Short APD change only tau_close, the main APD knob, so their
  *   excitability and conduction stay as in the Normal Cell.
+ * - There is no excitability preset: students raise tau_in themselves (0.3 -> 0.6
+ *   doubles the stimulus needed, slows the upstroke and conduction, and shortens
+ *   the APD somewhat; see the tests).
  */
 export const MS_CELL_PRESETS: Record<string, MsCellParams> = {
   "Normal Cell": {
@@ -240,13 +239,6 @@ export const MS_CELL_PRESETS: Record<string, MsCellParams> = {
     tau_out: 6.0,
     tau_open: 120.0,
     tau_close: 40.0,  // Gate closes quickly: shorter APD
-    v_gate: 0.13
-  },
-  "Reduced Excitability": {
-    tau_in: 0.6,      // Much smaller inward current: higher stimulus threshold
-    tau_out: 6.0,
-    tau_open: 120.0,
-    tau_close: 80.0,
     v_gate: 0.13
   }
 };

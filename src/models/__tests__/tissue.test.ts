@@ -12,7 +12,6 @@ import {
   markDisc,
   centredSquareCells
 } from '../TissueModel';
-import { MS_CELL_PRESETS } from '../MitchellSchaefferModel';
 
 /** Planar wave on a thin strip; returns CV (cells/ms) between columns 20 and 70. */
 function stripCV(extra: Record<string, number> = {}, dtOverride?: number): number | null {
@@ -34,9 +33,9 @@ describe('Tissue conduction', () => {
     expect(cv).toBeLessThan(0.35);
   });
 
-  test('Reduced Excitability still conducts in tissue, but more slowly than Normal', () => {
+  test('tau_in 0.6 (reduced excitability) still conducts in tissue, but more slowly than Normal', () => {
     const normal = stripCV() as number;
-    const reduced = stripCV({ tau_in: MS_CELL_PRESETS['Reduced Excitability'].tau_in });
+    const reduced = stripCV({ tau_in: 0.6 });
     expect(reduced).not.toBeNull();
     expect(reduced as number).toBeLessThan(normal * 0.7);
   });

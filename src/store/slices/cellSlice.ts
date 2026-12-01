@@ -42,7 +42,6 @@ export const CELL_PRESETS = {
   NORMAL: 'Normal Cell',
   LONG_APD: 'Long APD',
   SHORT_APD: 'Short APD',
-  REDUCED_EXCITABILITY: 'Reduced Excitability',
 };
 
 const initialState: CellState = {

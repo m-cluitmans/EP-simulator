@@ -60,7 +60,11 @@ export interface GridOutline {
   height: number; // rows
   color: string;
   label?: string;
+  /** Dashed (default) or solid line. */
+  dashed?: boolean;
 }
+
+export type GridCell = { row: number; col: number };
 
 export interface GridMarker {
   row: number;
@@ -81,14 +85,22 @@ interface GridCanvasProps {
   onCellClick?: (row: number, col: number) => void;
   /** Text shown under the grid for the hovered cell. */
   describeCell?: (row: number, col: number) => string;
+  /**
+   * Drag mode: press, drag and release report the start cell and the current cell
+   * (done = true on release) instead of a click. A click is a drag that never left its cell.
+   */
+  onDrag?: (start: GridCell, current: GridCell, done: boolean) => void;
+  /** Text under the grid when no cell is hovered. */
+  idleHint?: string;
 }
 
 /** Draws a rows x cols grid of coloured cells, with outlines, markers and click/hover. */
 const GridCanvas: React.FC<GridCanvasProps> = ({
-  rows, cols, size = 500, pixels, outlines = [], markers = [], selectedCell, onCellClick, describeCell
+  rows, cols, size = 500, pixels, outlines = [], markers = [], selectedCell, onCellClick, describeCell, onDrag, idleHint
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [hover, setHover] = useState<{ row: number; col: number } | null>(null);
+  const [hover, setHover] = useState<GridCell | null>(null);
+  const dragStart = useRef<GridCell | null>(null);
 
   const cellPx = Math.max(1, Math.floor(size / Math.max(rows, cols)));
   const width = cols * cellPx;
@@ -114,7 +126,7 @@ const GridCanvas: React.FC<GridCanvasProps> = ({
     ctx.lineWidth = 2;
     outlines.forEach((o) => {
       ctx.strokeStyle = o.color;
-      ctx.setLineDash([5, 3]);
+      ctx.setLineDash(o.dashed === false ? [] : [5, 3]);
       ctx.strokeRect(o.col * cellPx, o.row * cellPx, o.width * cellPx, o.height * cellPx);
       ctx.setLineDash([]);
       if (o.label) {
@@ -149,13 +161,51 @@ const GridCanvas: React.FC<GridCanvasProps> = ({
     }
   }, [pixels, rows, cols, cellPx, width, height, outlines, markers, selectedCell]);
 
-  const cellAt = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  /** Cell under the pointer; with clamp, the nearest cell when the pointer is outside the grid. */
+  const cellAt = (e: React.PointerEvent<HTMLCanvasElement> | React.MouseEvent<HTMLCanvasElement>, clamp = false): GridCell | null => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const col = Math.floor(((e.clientX - rect.left) / rect.width) * cols);
-    const row = Math.floor(((e.clientY - rect.top) / rect.height) * rows);
+    let col = Math.floor(((e.clientX - rect.left) / rect.width) * cols);
+    let row = Math.floor(((e.clientY - rect.top) / rect.height) * rows);
+    if (clamp) {
+      col = Math.max(0, Math.min(cols - 1, col));
+      row = Math.max(0, Math.min(rows - 1, row));
+    }
     if (row < 0 || row >= rows || col < 0 || col >= cols) return null;
     return { row, col };
   };
+
+  const dragHandlers = onDrag
+    ? {
+        onPointerDown: (e: React.PointerEvent<HTMLCanvasElement>) => {
+          const c = cellAt(e);
+          if (!c) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          dragStart.current = c;
+          onDrag(c, c, false);
+        },
+        onPointerMove: (e: React.PointerEvent<HTMLCanvasElement>) => {
+          setHover(cellAt(e));
+          const start = dragStart.current;
+          if (start) {
+            const c = cellAt(e, true);
+            if (c) onDrag(start, c, false);
+          }
+        },
+        onPointerUp: (e: React.PointerEvent<HTMLCanvasElement>) => {
+          const start = dragStart.current;
+          dragStart.current = null;
+          if (start) onDrag(start, cellAt(e, true) ?? start, true);
+        },
+        onPointerCancel: () => { dragStart.current = null; }
+      }
+    : {
+        onMouseMove: (e: React.MouseEvent<HTMLCanvasElement>) => setHover(cellAt(e)),
+        onClick: (e: React.MouseEvent<HTMLCanvasElement>) => {
+          const c = cellAt(e);
+          if (c && onCellClick) onCellClick(c.row, c.col);
+        }
+      };
 
   return (
     <div>
@@ -163,17 +213,15 @@ const GridCanvas: React.FC<GridCanvasProps> = ({
         ref={canvasRef}
         width={width}
         height={height}
-        style={{ width, maxWidth: '100%', height: 'auto' }}
+        style={{ width, maxWidth: '100%', height: 'auto', touchAction: onDrag ? 'none' : undefined }}
         className="border border-gray-300 cursor-crosshair block"
-        onMouseMove={(e) => setHover(cellAt(e))}
         onMouseLeave={() => setHover(null)}
-        onClick={(e) => {
-          const c = cellAt(e);
-          if (c && onCellClick) onCellClick(c.row, c.col);
-        }}
+        {...dragHandlers}
       />
       <div className="text-xs text-gray-600 mt-1 h-4">
-        {hover && describeCell ? describeCell(hover.row, hover.col) : onCellClick ? 'Click a cell to see its action potential.' : ''}
+        {hover && describeCell
+          ? describeCell(hover.row, hover.col)
+          : idleHint ?? (onCellClick ? 'Click a cell to see its action potential.' : '')}
       </div>
     </div>
   );

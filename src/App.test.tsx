@@ -25,10 +25,11 @@ test('Cell tab: presets, labels and a run with per-beat measurements', async () 
   render(<App />);
   fireEvent.click(within(nav()).getByText('Cell'));
 
-  ['Normal Cell', 'Long APD', 'Short APD', 'Reduced Excitability'].forEach((name) => {
+  ['Normal Cell', 'Long APD', 'Short APD'].forEach((name) => {
     expect(screen.getByRole('button', { name })).toBeInTheDocument();
   });
   expect(screen.queryByText(/Slow Conduction/)).toBeNull();
+  expect(screen.queryByText(/Reduced Excitability/)).toBeNull();
   expect(screen.getByText(/Gate switching voltage \(v_gate\)/)).toBeInTheDocument();
   expect(screen.queryByText(/Threshold/)).toBeNull();
 

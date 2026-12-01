@@ -35,14 +35,14 @@ describe('Cell presets', () => {
     expect(normal).toBeLessThan(180);
   });
 
-  test('Reduced Excitability needs a larger stimulus than Normal Cell', () => {
+  test('doubling tau_in (0.3 -> 0.6) needs a larger stimulus than Normal Cell', () => {
     const normal = findMinimumStimulus(MS_CELL_PRESETS['Normal Cell']);
-    const reduced = findMinimumStimulus(MS_CELL_PRESETS['Reduced Excitability']);
+    const reduced = findMinimumStimulus({ ...MS_CELL_PRESETS['Normal Cell'], tau_in: 0.6 });
     expect(reduced).toBeGreaterThan(normal * 1.5);
   });
 
-  test('the presets are exactly Normal Cell, Long APD, Short APD and Reduced Excitability', () => {
-    expect(Object.keys(MS_CELL_PRESETS)).toEqual(['Normal Cell', 'Long APD', 'Short APD', 'Reduced Excitability']);
+  test('the presets are exactly Normal Cell, Long APD and Short APD', () => {
+    expect(Object.keys(MS_CELL_PRESETS)).toEqual(['Normal Cell', 'Long APD', 'Short APD']);
   });
 
   test('Long and Short APD presets do not change excitability', () => {

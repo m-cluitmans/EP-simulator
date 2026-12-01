@@ -144,6 +144,7 @@ const S1S2Controls: React.FC<S1S2ControlsProps> = ({ className = '', disabled })
               <TipLabel tip={arrhythmiaParameterTooltips.s2Location} className="block text-sm font-medium text-gray-700 mb-1">
                 S2 area (grid cells)
               </TipLabel>
+              <p className="text-xs text-gray-600 mb-2">Or choose <em>Draw S2</em> above the map and drag a rectangle (a click moves it).</p>
               <RectFields id="arr-s2" rect={s1s2Protocol.s2Location} rows={rows} cols={cols} disabled={disabled} onChange={(r) => update({ s2Location: r })} />
             </div>
           </div>

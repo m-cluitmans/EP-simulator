@@ -28,8 +28,11 @@ import {
 import { useTissueSimulation, SimulationStatus } from '../../hooks/useSimulation';
 import { useFramePlayer } from '../../hooks/useFramePlayer';
 import TissueVisualization from './TissueVisualization';
-import CellTracePanel from '../common/CellTracePanel';
-import GridCanvas, { GridCell, GridOutline, gridPixels, rgbScale } from '../common/GridCanvas';
+import { CellApCard } from '../common/CellTracePanel';
+import GridCanvas, { GridCell, GridCircle, GridOutline, gridPixels, rgbScale } from '../common/GridCanvas';
+import {
+  MapTool, MapToolOption, MapToolBar, INSPECT_OPTION, activeTool, squareFromDrag, discFromDrag
+} from '../common/mapEditing';
 import RunBar from '../common/RunBar';
 import ShareLinkButton from '../common/ShareLinkButton';
 import { tissueShareFromState } from '../../utils/shareLink';
@@ -49,10 +52,10 @@ import { cellParameterTooltips, stimulusParameterTooltips } from '../../data/cel
 /** Time the S2 wave needs after S2 to cross the default tissue (ms); used for the duration hint. */
 const S2_CROSSING_TIME = 350;
 
-/** What the mouse does on the map in the S1-S2 protocol. */
-type MouseMode = 'drawS2' | 'inspect';
+/** Obstacle radius range (cells), as on the slider. */
+const OBSTACLE_RADIUS = { min: 2, max: 30 };
 
-const clampTo = (v: number, max: number) => Math.max(0, Math.min(max, v));
+const PLANNED_COLOR = '#ea580c';
 
 type Square = { row: number; col: number; size: number };
 const sameSquare = (a: Square, b: Square) => a.row === b.row && a.col === b.col && a.size === b.size;
@@ -82,7 +85,8 @@ const TissueModule: React.FC = () => {
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
   const [isAnimating, setIsAnimating] = useState(false);
   const [fps, setFps] = useState(20);
-  const [mouseMode, setMouseMode] = useState<MouseMode>('drawS2');
+  const [hoverCell, setHoverCell] = useState<GridCell | null>(null);
+  const [chosenTool, setChosenTool] = useState<MapTool>('inspect');
 
   const {
     status,
@@ -101,7 +105,8 @@ const TissueModule: React.FC = () => {
   useEffect(() => {
     if (status === SimulationStatus.COMPLETED && simulationResults && simulationRequest) {
       dispatch(setTissueResults({ results: simulationResults, request: simulationRequest }));
-      setSelectedCell(null);
+      // Keep the clicked cell, so runs can be compared at the same place
+      setSelectedCell((c) => (c && c.row < simulationResults.rows && c.col < simulationResults.cols ? c : null));
     }
   }, [status, simulationResults, simulationRequest, dispatch]);
 
@@ -130,7 +135,6 @@ const TissueModule: React.FC = () => {
 
   const setProtocol = (protocol: 'planar' | 's1s2') => {
     dispatch(updateTissueStimulus({ protocol }));
-    if (protocol === 's1s2') setMouseMode('drawS2');
     // The S2 wave needs time to cross the tissue
     if (protocol === 's1s2' && simulationDuration < stimulus.s2StartTime + S2_CROSSING_TIME) {
       dispatch(setTissueSimulationDuration(Math.ceil((stimulus.s2StartTime + S2_CROSSING_TIME) / 100) * 100));
@@ -145,26 +149,28 @@ const TissueModule: React.FC = () => {
   };
 
   const s1s2 = stimulus.protocol === 's1s2';
-  const drawingS2 = s1s2 && mouseMode === 'drawS2';
   const { s2Row, s2Col, s2Size } = stimulus;
 
-  /** Drag on the map: a square from the start cell to the pointer; a click moves S2 there (same size). */
-  const handleS2Drag = (start: GridCell, current: GridCell) => {
-    if (start.row === current.row && start.col === current.col) {
-      dispatch(updateTissueStimulus({ s2Row: start.row, s2Col: start.col }));
-      return;
+  // What the mouse does on the map: inspect cells (default), draw S2, place the obstacle
+  const toolOptions: MapToolOption[] = [
+    INSPECT_OPTION,
+    ...(s1s2 ? [{ tool: 'drawS2' as MapTool, label: 'Draw S2', hint: 'Drag to draw the S2 square; a click moves S2 to that cell.' }] : []),
+    ...(conductionObstacle
+      ? [{ tool: 'placeCircle' as MapTool, label: 'Place obstacle', hint: 'Drag from the centre outwards to place the obstacle; a click moves it.' }]
+      : [])
+  ];
+  const tool = activeTool(chosenTool, toolOptions);
+  const toolHint = toolOptions.find((o) => o.tool === tool)?.hint;
+
+  const handleDrag = (start: GridCell, current: GridCell) => {
+    if (tool === 'drawS2') {
+      const sq = squareFromDrag(start, current, s2Size, MAX_TISSUE_S2_SIZE, params.rows, params.cols);
+      dispatch(updateTissueStimulus({ s2Row: sq.row, s2Col: sq.col, s2Size: sq.size }));
+    } else if (tool === 'placeCircle') {
+      dispatch(setObstacle(discFromDrag(start, current, obstacle.radius, OBSTACLE_RADIUS.min, OBSTACLE_RADIUS.max)));
     }
-    const span = Math.max(Math.abs(current.row - start.row), Math.abs(current.col - start.col)) + 1;
-    const side = Math.max(2, Math.min(MAX_TISSUE_S2_SIZE, span));
-    const top = current.row >= start.row ? start.row : start.row - side + 1;
-    const left = current.col >= start.col ? start.col : start.col - side + 1;
-    const half = Math.floor(side / 2);
-    dispatch(updateTissueStimulus({
-      s2Size: side,
-      s2Row: clampTo(top + half, params.rows - 1),
-      s2Col: clampTo(left + half, params.cols - 1)
-    }));
   };
+  const onDrag = tool === 'inspect' ? undefined : handleDrag;
 
   const outlines = useMemo<GridOutline[]>(() => {
     if (!shownRequest || !results) return [];
@@ -181,19 +187,27 @@ const TissueModule: React.FC = () => {
     }
     // The S2 of the next run, when it differs from the run shown
     const planned = { row: s2Row, col: s2Col, size: s2Size };
-    if (s1s2 && (!shownS2 || !sameSquare(shownS2, planned))) list.push(squareOutline(planned, '#ea580c', 'S2 next run', false));
+    if (s1s2 && (!shownS2 || !sameSquare(shownS2, planned))) list.push(squareOutline(planned, PLANNED_COLOR, 'S2 next run', false));
     return list;
   }, [shownRequest, results, s1s2, s2Row, s2Col, s2Size]);
 
+  // The obstacle of the next run, when it differs from the run shown
+  const circles = useMemo<GridCircle[]>(() => {
+    if (!conductionObstacle || !shownRequest) return [];
+    const c = shownRequest.obstacleCenter;
+    const same = shownRequest.hasObstacle && c && c.row === obstacle.row && c.col === obstacle.col && shownRequest.obstacleRadius === obstacle.radius;
+    return same ? [] : [{ ...obstacle, color: PLANNED_COLOR, label: 'obstacle next run' }];
+  }, [conductionObstacle, obstacle, shownRequest]);
+
   // Before the first run: an empty tissue with the obstacle, S1 and S2 of the current settings,
-  // so S2 can be drawn straight away
+  // so they can be placed straight away
   const preview = useMemo(() => {
     const { rows, cols } = params;
     const mask = new Uint8Array(rows * cols);
     if (conductionObstacle) markDisc(mask, rows, cols, obstacle.row, obstacle.col, obstacle.radius);
     const pixels = gridPixels(rows * cols, () => 0, rgbScale(0, 1, voltageColorStops), () => true, mask);
     const list: GridOutline[] = [{ row: 0, col: 0, width: DEFAULT_STIMULUS_WIDTH, height: rows, color: '#1d4ed8', label: 'S1' }];
-    if (s1s2) list.push(squareOutline({ row: s2Row, col: s2Col, size: s2Size }, '#ea580c', 'S2', false));
+    if (s1s2) list.push(squareOutline({ row: s2Row, col: s2Col, size: s2Size }, PLANNED_COLOR, 'S2', false));
     return { rows, cols, pixels, outlines: list };
   }, [params, conductionObstacle, obstacle, s1s2, s2Row, s2Col, s2Size]);
 
@@ -341,7 +355,7 @@ const TissueModule: React.FC = () => {
                 <div className="space-y-4 border-t pt-4">
                   <h4 className="font-medium text-gray-700">S2: square stimulus</h4>
                   <p className="text-xs text-gray-600">
-                    Draw S2 on the map (drag a square, or click to move it), or set it with the sliders below.
+                    Choose <em>Draw S2</em> above the map and drag a square (a click moves it), or use the sliders below.
                   </p>
                   <Slider
                     id="s2-start"
@@ -448,6 +462,7 @@ const TissueModule: React.FC = () => {
                 </div>
                 {conductionObstacle && (
                   <div className="ml-6 space-y-3">
+                    <p className="text-xs text-gray-600">Choose <em>Place obstacle</em> above the map and drag from the centre outwards, or use the sliders.</p>
                     <Slider
                       id="obstacle-row"
                       label="Obstacle centre row"
@@ -569,23 +584,7 @@ const TissueModule: React.FC = () => {
                 ))}
               </div>
             </div>
-            {s1s2 && (
-              <div className="flex flex-wrap items-center gap-2 mb-3 text-sm">
-                <span className="text-gray-700">Mouse on the map:</span>
-                {([
-                  { mode: 'drawS2', label: 'Draw S2' },
-                  { mode: 'inspect', label: "Show a cell's action potential" }
-                ] as { mode: MouseMode; label: string }[]).map(({ mode, label }) => (
-                  <button
-                    key={mode}
-                    className={`px-3 py-1 rounded ${mouseMode === mode ? 'bg-orange-600 text-white' : 'bg-gray-200 hover:bg-gray-300'}`}
-                    onClick={() => setMouseMode(mode)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <MapToolBar options={toolOptions} tool={tool} onChange={setChosenTool} />
             {results && <PreviousRunNotice running={running} />}
             <div className={previousRunClass(running)}>
 
@@ -647,8 +646,10 @@ const TissueModule: React.FC = () => {
                 selectedCell={selectedCell}
                 onCellClick={(row, col) => setSelectedCell({ row, col })}
                 outlines={outlines}
-                onDrag={drawingS2 ? handleS2Drag : undefined}
-                idleHint={drawingS2 ? 'Drag to draw the S2 square; a click moves S2 to that cell.' : undefined}
+                circles={circles}
+                onDrag={onDrag}
+                idleHint={toolHint}
+                onHoverCell={setHoverCell}
               />
             ) : (
               <div className="flex flex-col items-center">
@@ -659,24 +660,16 @@ const TissueModule: React.FC = () => {
                   pixels={preview.pixels}
                   outlines={preview.outlines}
                   describeCell={(row, col) => `Row ${row}, column ${col}`}
-                  onDrag={drawingS2 ? handleS2Drag : undefined}
-                  idleHint={drawingS2
-                    ? 'Drag to draw the S2 square; a click moves S2 to that cell. Then press Run Simulation.'
-                    : 'Press Run Simulation to see tissue activity.'}
+                  onDrag={onDrag}
+                  idleHint={tool === 'inspect' ? 'Press Run Simulation to see tissue activity.' : `${toolHint} Then press Run Simulation.`}
                 />
               </div>
             )}
             </div>
           </div>
 
-          {selectedCell && results && (
-            <div className="bg-white p-4 rounded-lg shadow mb-6">
-              <h3 className="text-lg font-semibold mb-2">Action potential of the selected cell</h3>
-              <PreviousRunNotice running={running} />
-              <div className={previousRunClass(running)}>
-                <CellTracePanel results={results} row={selectedCell.row} col={selectedCell.col} tip={tissueMeasurementTooltips.apd} />
-              </div>
-            </div>
+          {results && (
+            <CellApCard results={results} selected={selectedCell} hover={hoverCell} running={running} tip={tissueMeasurementTooltips.apd} />
           )}
 
           {results && metrics && (

@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { ArrhythmiaResults, Rect } from '../../models/ArrhythmiaModel';
 import { voltageColorStops } from '../../utils/colorScales';
-import GridCanvas, { GridMarker, GridOutline, cssGradient, gridPixels, rgbScale, NON_CONDUCTING_RGB } from '../common/GridCanvas';
+import GridCanvas, { GridCell, GridCircle, GridMarker, GridOutline, cssGradient, gridPixels, rgbScale, NON_CONDUCTING_RGB } from '../common/GridCanvas';
 
 interface ArrhythmiaVisualizationProps {
   results: ArrhythmiaResults;
@@ -12,13 +12,20 @@ interface ArrhythmiaVisualizationProps {
   showMarkers: boolean;
   selectedCell: { row: number; col: number } | null;
   onCellClick: (row: number, col: number) => void;
+  /** Extra outlines (S2 or scar of the next run) and the mouse tools. */
+  extraOutlines?: GridOutline[];
+  circles?: GridCircle[];
+  onDrag?: (start: GridCell, current: GridCell, done: boolean) => void;
+  idleHint?: string;
+  onHoverCell?: (cell: GridCell | null) => void;
 }
 
 const voltageScale = rgbScale(0, 1, voltageColorStops);
 
 /** Voltage map of the Arrhythmia tab with stimulus areas, fibrosis and reentry/block markers. */
 const ArrhythmiaVisualization: React.FC<ArrhythmiaVisualizationProps> = ({
-  results, frameIndex, s1Location, s2Location, showMarkers, selectedCell, onCellClick
+  results, frameIndex, s1Location, s2Location, showMarkers, selectedCell, onCellClick,
+  extraOutlines, circles, onDrag, idleHint, onHoverCell
 }) => {
   const { rows, cols } = results;
   const n = rows * cols;
@@ -32,8 +39,8 @@ const ArrhythmiaVisualization: React.FC<ArrhythmiaVisualizationProps> = ({
   const outlines = useMemo<GridOutline[]>(() => {
     const list: GridOutline[] = [{ ...s1Location, color: '#1d4ed8', label: 'S1' }];
     if (s2Location) list.push({ ...s2Location, color: '#047857', label: 'S2' });
-    return list;
-  }, [s1Location, s2Location]);
+    return extraOutlines ? [...list, ...extraOutlines] : list;
+  }, [s1Location, s2Location, extraOutlines]);
 
   const markers = useMemo<GridMarker[]>(() => {
     if (!showMarkers) return [];
@@ -62,6 +69,10 @@ const ArrhythmiaVisualization: React.FC<ArrhythmiaVisualizationProps> = ({
         selectedCell={selectedCell}
         onCellClick={onCellClick}
         describeCell={describeCell}
+        circles={circles}
+        onDrag={onDrag}
+        idleHint={idleHint}
+        onHoverCell={onHoverCell}
       />
       <div className="mt-2 text-xs text-gray-700 w-full max-w-md">
         <div className="h-3 rounded" style={{ background: cssGradient(voltageColorStops) }} />

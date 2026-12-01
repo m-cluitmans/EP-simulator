@@ -14,15 +14,21 @@ import {
   setArrhythmiaResults,
   setCurrentArrhythmiaTimeIndex,
   updateTissueParams,
+  updateS1S2Protocol,
   buildArrhythmiaRequest
 } from '../../store/slices/arrhythmiaSlice';
 import { useArrhythmiaSimulation, SimulationStatus } from '../../hooks/useSimulation';
 import { useFramePlayer } from '../../hooks/useFramePlayer';
-import { ArrhythmiaResults, Side } from '../../models/ArrhythmiaModel';
+import { ArrhythmiaResults, Rect, Side, generateFibrosis } from '../../models/ArrhythmiaModel';
+import { voltageColorStops } from '../../utils/colorScales';
 import { measureWave, reentryCycleLength } from '../../models/wavelength';
 import ArrhythmiaVisualization from './ArrhythmiaVisualization';
 import S1S2Controls from './S1S2Controls';
-import CellTracePanel from '../common/CellTracePanel';
+import { CellApCard } from '../common/CellTracePanel';
+import GridCanvas, { GridCell, GridCircle, GridOutline, gridPixels, rgbScale } from '../common/GridCanvas';
+import {
+  MapTool, MapToolOption, MapToolBar, INSPECT_OPTION, activeTool, rectFromDrag, discFromDrag
+} from '../common/mapEditing';
 import RunBar from '../common/RunBar';
 import ShareLinkButton from '../common/ShareLinkButton';
 import { arrhythmiaShareFromState } from '../../utils/shareLink';
@@ -52,6 +58,11 @@ const PATTERN_LABELS: Record<FibrosisPattern, string> = {
   [FibrosisPattern.COMPACT]: 'Compact',
   [FibrosisPattern.CIRCULAR]: 'Circular scar',
 };
+
+/** Scar radius range (cells), as on the slider. */
+const SCAR_RADIUS = { min: 2, max: 40 };
+const PLANNED_COLOR = '#ea580c';
+const sameRect = (a: Rect, b: Rect) => a.row === b.row && a.col === b.col && a.width === b.width && a.height === b.height;
 
 const SIDE_NAMES: Record<Side, string> = { left: 'left', right: 'right', top: 'top', bottom: 'bottom' };
 
@@ -101,13 +112,16 @@ const ArrhythmiaModule: React.FC = () => {
     simulationDuration,
     results,
     resultsRequest: shownRequest,
-    currentTimeIndex
+    currentTimeIndex,
+    s1s2Protocol
   } = arrState;
 
   const [isAnimating, setIsAnimating] = useState(false);
   const [fps, setFps] = useState(25);
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
   const [showMarkers, setShowMarkers] = useState(true);
+  const [hoverCell, setHoverCell] = useState<GridCell | null>(null);
+  const [chosenTool, setChosenTool] = useState<MapTool>('inspect');
 
   const {
     status,
@@ -126,7 +140,8 @@ const ArrhythmiaModule: React.FC = () => {
   useEffect(() => {
     if (status === SimulationStatus.COMPLETED && simulationResults && simulationRequest) {
       dispatch(setArrhythmiaResults({ results: simulationResults, request: simulationRequest }));
-      setSelectedCell(null);
+      // Keep the clicked cell, so runs can be compared at the same place
+      setSelectedCell((c) => (c && c.row < simulationResults.rows && c.col < simulationResults.cols ? c : null));
     }
   }, [status, simulationResults, simulationRequest, dispatch]);
 
@@ -148,6 +163,48 @@ const ArrhythmiaModule: React.FC = () => {
   }, [results, shownRequest]);
 
   const s2Shown = shownRequest && shownRequest.s2Amplitude > 0 && shownRequest.s2Duration > 0 ? shownRequest.s2Location : null;
+  const s2Planned = selectedArrhythmiaType !== ArrhythmiaType.NORMAL && s1s2Protocol.s2Amplitude > 0;
+  const scarPlanned = fibrosisPattern === FibrosisPattern.CIRCULAR;
+
+  // What the mouse does on the map: inspect cells (default), draw S2, place the circular scar
+  const toolOptions: MapToolOption[] = [
+    INSPECT_OPTION,
+    ...(s2Planned ? [{ tool: 'drawS2' as MapTool, label: 'Draw S2', hint: 'Drag to draw the S2 area; a click moves S2 to that cell.' }] : []),
+    ...(scarPlanned ? [{ tool: 'placeCircle' as MapTool, label: 'Place scar', hint: 'Drag from the centre outwards to place the scar; a click moves it.' }] : [])
+  ];
+  const tool = activeTool(chosenTool, toolOptions);
+  const toolHint = toolOptions.find((o) => o.tool === tool)?.hint;
+  const handleDrag = (start: GridCell, current: GridCell) => {
+    if (tool === 'drawS2') {
+      dispatch(updateS1S2Protocol({ s2Location: rectFromDrag(start, current, s1s2Protocol.s2Location, tissueParams.rows, tissueParams.cols) }));
+    } else if (tool === 'placeCircle') {
+      dispatch(setScar(discFromDrag(start, current, scar.radius, SCAR_RADIUS.min, SCAR_RADIUS.max)));
+    }
+  };
+  const onDrag = tool === 'inspect' ? undefined : handleDrag;
+
+  // S2 area and scar of the next run, drawn when they differ from the run shown
+  const plannedOutlines = useMemo<GridOutline[]>(() => {
+    if (!s2Planned || (s2Shown && sameRect(s2Shown, s1s2Protocol.s2Location))) return [];
+    return [{ ...s1s2Protocol.s2Location, color: PLANNED_COLOR, label: 'S2 next run', dashed: false }];
+  }, [s2Planned, s2Shown, s1s2Protocol.s2Location]);
+  const plannedCircles = useMemo<GridCircle[]>(() => {
+    if (!scarPlanned) return [];
+    const shown = shownRequest && shownRequest.fibrosisPattern === FibrosisPattern.CIRCULAR ? shownRequest.scar : null;
+    const same = shown && shown.row === scar.row && shown.col === scar.col && shown.radius === scar.radius;
+    return same ? [] : [{ ...scar, color: PLANNED_COLOR, label: 'scar next run' }];
+  }, [scarPlanned, shownRequest, scar]);
+
+  // Before the first run: the tissue with the fibrosis, S1 and S2 of the current settings
+  const preview = useMemo(() => {
+    const { rows, cols } = tissueParams;
+    const mask = generateFibrosis(rows, cols, fibrosisPattern, fibrosisDensity, fibrosisSeed, scar);
+    const pixels = gridPixels(rows * cols, () => 0, rgbScale(0, 1, voltageColorStops), () => true, mask);
+    const list: GridOutline[] = [{ ...s1s2Protocol.s1Location, color: '#1d4ed8', label: 'S1' }];
+    if (s2Planned) list.push({ ...s1s2Protocol.s2Location, color: PLANNED_COLOR, label: 'S2', dashed: false });
+    return { rows, cols, pixels, outlines: list };
+  }, [tissueParams, fibrosisPattern, fibrosisDensity, fibrosisSeed, scar, s1s2Protocol.s1Location, s1s2Protocol.s2Location, s2Planned]);
+
   const usesDensity = fibrosisPattern === FibrosisPattern.DIFFUSE || fibrosisPattern === FibrosisPattern.PATCHY || fibrosisPattern === FibrosisPattern.COMPACT;
 
   const educationalContent = useMemo(() => {
@@ -311,6 +368,7 @@ const ArrhythmiaModule: React.FC = () => {
 
             {fibrosisPattern === FibrosisPattern.CIRCULAR && (
               <div className="space-y-4 mb-4">
+                <p className="text-xs text-gray-600">Choose <em>Place scar</em> above the map and drag from the centre outwards, or use the sliders.</p>
                 <Slider
                   id="scar-row"
                   label="Scar centre row"
@@ -429,6 +487,7 @@ const ArrhythmiaModule: React.FC = () => {
               onCancel={cancelSimulation}
             />
             <h3 className="text-lg font-semibold mb-4">Arrhythmia visualization</h3>
+            <MapToolBar options={toolOptions} tool={tool} onChange={setChosenTool} />
             {results && shownRequest && <PreviousRunNotice running={running} />}
 
             {results && shownRequest ? (
@@ -476,14 +535,32 @@ const ArrhythmiaModule: React.FC = () => {
                   showMarkers={showMarkers}
                   selectedCell={selectedCell}
                   onCellClick={(row, col) => setSelectedCell({ row, col })}
+                  extraOutlines={plannedOutlines}
+                  circles={plannedCircles}
+                  onDrag={onDrag}
+                  idleHint={toolHint}
+                  onHoverCell={setHoverCell}
                 />
               </div>
             ) : (
-              <div className="flex items-center justify-center h-96 bg-gray-100 rounded">
-                <p className="text-gray-500">Run a simulation to see arrhythmia patterns</p>
+              <div className="flex flex-col items-center">
+                <GridCanvas
+                  rows={preview.rows}
+                  cols={preview.cols}
+                  size={500}
+                  pixels={preview.pixels}
+                  outlines={preview.outlines}
+                  describeCell={(row, col) => `Row ${row}, column ${col}`}
+                  onDrag={onDrag}
+                  idleHint={tool === 'inspect' ? 'Press Run Simulation to see the tissue activity.' : `${toolHint} Then press Run Simulation.`}
+                />
               </div>
             )}
           </div>
+
+          {results && (
+            <CellApCard results={results} selected={selectedCell} hover={hoverCell} running={running} tip={arrhythmiaResultTooltips.perBeatApd} />
+          )}
 
           {results && shownRequest && (
             <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
@@ -538,22 +615,6 @@ const ArrhythmiaModule: React.FC = () => {
                         : `Target was ${(shownRequest.fibrosisDensity * 100).toFixed(0)} %; this is the share of cells actually made fibrotic.`}
                   </p>
                 </div>
-              </div>
-            </div>
-          )}
-
-          {results && (
-            <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
-              <TipLabel tip={arrhythmiaResultTooltips.perBeatApd} className="block text-lg font-semibold mb-2">
-                Activation times and APD per beat
-              </TipLabel>
-              <PreviousRunNotice running={running} />
-              <div className={previousRunClass(running)}>
-                {selectedCell ? (
-                  <CellTracePanel results={results} row={selectedCell.row} col={selectedCell.col} tip={arrhythmiaResultTooltips.perBeatApd} />
-                ) : (
-                  <p className="text-sm text-gray-600">Click a cell in the tissue to see each of its beats.</p>
-                )}
               </div>
             </div>
           )}

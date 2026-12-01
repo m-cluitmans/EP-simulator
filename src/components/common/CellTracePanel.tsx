@@ -3,11 +3,19 @@ import * as d3 from 'd3';
 import { TissueSimulationResults, cellTrace, getCellBeats, isNonConducting } from '../../models/TissueModel';
 import { ACTIVATION_THRESHOLD, REPOLARIZATION_THRESHOLD } from '../../models/measurements';
 import { TipLabel, Tip } from '../Shared/Controls';
+import PreviousRunNotice, { previousRunClass } from './PreviousRunNotice';
+
+type Cell = { row: number; col: number };
+
+const MAIN_COLOR = 'steelblue';
+const HOVER_COLOR = '#ea580c';
 
 interface CellTracePanelProps {
   results: TissueSimulationResults;
   row: number;
   col: number;
+  /** Second cell (under the mouse) drawn on top of the trace. */
+  overlay?: Cell | null;
   /** Tooltip for the per-beat table heading. */
   tip?: Tip;
   width?: number;
@@ -18,10 +26,16 @@ interface CellTracePanelProps {
  * Voltage trace of one grid cell, with each beat's activation time and APD.
  * Activation = v rising through 0.5; APD = activation to v falling through 0.1 (per beat).
  */
-const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, tip, width = 560, height = 220 }) => {
+const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, overlay, tip, width = 560, height = 220 }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const blocked = isNonConducting(results, row, col);
   const trace = useMemo(() => cellTrace(results, row, col), [results, row, col]);
+  const oRow = overlay ? overlay.row : -1;
+  const oCol = overlay ? overlay.col : -1;
+  const overlayTrace = useMemo(
+    () => (oRow >= 0 && !(oRow === row && oCol === col) && !isNonConducting(results, oRow, oCol) ? cellTrace(results, oRow, oCol) : null),
+    [results, row, col, oRow, oCol]
+  );
   const beats = useMemo(() => getCellBeats(results, row, col), [results, row, col]);
 
   useEffect(() => {
@@ -65,7 +79,11 @@ const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, tip,
     });
 
     const line = d3.line<number>().x((_, i) => x(trace.time[i])).y((d) => y(d));
-    g.append('path').datum(trace.v).attr('fill', 'none').attr('stroke', 'steelblue').attr('stroke-width', 2).attr('d', line);
+    g.append('path').datum(trace.v).attr('fill', 'none').attr('stroke', MAIN_COLOR).attr('stroke-width', 2).attr('d', line);
+    if (overlayTrace) {
+      const oLine = d3.line<number>().x((_, i) => x(overlayTrace.time[i])).y((d) => y(d));
+      g.append('path').datum(overlayTrace.v).attr('fill', 'none').attr('stroke', HOVER_COLOR).attr('stroke-width', 1.5).attr('opacity', 0.9).attr('d', oLine);
+    }
 
     g.append('g').attr('transform', `translate(0,${h})`).call(d3.axisBottom(x).ticks(8));
     g.append('g').call(d3.axisLeft(y).ticks(5));
@@ -76,7 +94,7 @@ const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, tip,
       .attr('text-anchor', 'middle')
       .style('font-size', '12px')
       .text('v (normalized, 0–1)');
-  }, [trace, beats, blocked, width, height]);
+  }, [trace, overlayTrace, beats, blocked, width, height]);
 
   if (blocked) {
     return (
@@ -88,6 +106,12 @@ const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, tip,
 
   return (
     <div>
+      <div className="flex flex-wrap gap-4 text-xs text-gray-700 mb-1">
+        <span><span style={{ color: MAIN_COLOR }}>━</span> cell ({row}, {col})</span>
+        {overlayTrace && overlay && (
+          <span><span style={{ color: HOVER_COLOR }}>━</span> cell ({overlay.row}, {overlay.col}) under the mouse</span>
+        )}
+      </div>
       <svg ref={svgRef} width={width} height={height} style={{ maxWidth: '100%' }} />
       <TipLabel tip={tip} className="block text-sm font-medium text-gray-700 mt-2 mb-1">
         Beats of cell ({row}, {col})
@@ -129,3 +153,36 @@ const CellTracePanel: React.FC<CellTracePanelProps> = ({ results, row, col, tip,
 };
 
 export default CellTracePanel;
+
+interface CellApCardProps {
+  results: TissueSimulationResults;
+  /** Clicked cell (kept) and the cell under the mouse. */
+  selected: Cell | null;
+  hover: Cell | null;
+  running: boolean;
+  tip?: Tip;
+}
+
+/**
+ * Card directly under a tissue map: the clicked cell's action potential and beats, with the
+ * cell under the mouse drawn on top. Without a clicked cell, the hovered cell is shown.
+ */
+export const CellApCard: React.FC<CellApCardProps> = ({ results, selected, hover, running, tip }) => {
+  const main = selected ?? hover;
+  return (
+    <div className="bg-white p-4 rounded-lg shadow mb-6">
+      <h3 className="text-lg font-semibold mb-2">Action potential of a cell</h3>
+      <PreviousRunNotice running={running} />
+      <div className={previousRunClass(running)}>
+        {main ? (
+          <>
+            {!selected && <p className="text-xs text-gray-500 mb-1">Cell under the mouse. Click a cell to keep it here and compare with others.</p>}
+            <CellTracePanel results={results} row={main.row} col={main.col} overlay={selected ? hover : null} tip={tip} />
+          </>
+        ) : (
+          <p className="text-sm text-gray-600">Hover over the tissue to see a cell's action potential; click a cell to keep it.</p>
+        )}
+      </div>
+    </div>
+  );
+};

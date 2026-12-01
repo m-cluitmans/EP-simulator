@@ -66,6 +66,16 @@ export interface GridOutline {
 
 export type GridCell = { row: number; col: number };
 
+/** Circle outline (obstacle or scar), centre and radius in cells. */
+export interface GridCircle {
+  row: number;
+  col: number;
+  radius: number;
+  color: string;
+  label?: string;
+  dashed?: boolean;
+}
+
 export interface GridMarker {
   row: number;
   col: number;
@@ -92,15 +102,28 @@ interface GridCanvasProps {
   onDrag?: (start: GridCell, current: GridCell, done: boolean) => void;
   /** Text under the grid when no cell is hovered. */
   idleHint?: string;
+  circles?: GridCircle[];
+  /** Called when the hovered cell changes (null when the pointer leaves the grid). */
+  onHoverCell?: (cell: GridCell | null) => void;
 }
 
 /** Draws a rows x cols grid of coloured cells, with outlines, markers and click/hover. */
 const GridCanvas: React.FC<GridCanvasProps> = ({
-  rows, cols, size = 500, pixels, outlines = [], markers = [], selectedCell, onCellClick, describeCell, onDrag, idleHint
+  rows, cols, size = 500, pixels, outlines = [], markers = [], selectedCell, onCellClick, describeCell, onDrag, idleHint,
+  circles = [], onHoverCell
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<GridCell | null>(null);
   const dragStart = useRef<GridCell | null>(null);
+  const hoverRef = useRef<GridCell | null>(null);
+
+  const updateHover = (c: GridCell | null) => {
+    const prev = hoverRef.current;
+    if (prev === c || (prev && c && prev.row === c.row && prev.col === c.col)) return;
+    hoverRef.current = c;
+    setHover(c);
+    if (onHoverCell) onHoverCell(c);
+  };
 
   const cellPx = Math.max(1, Math.floor(size / Math.max(rows, cols)));
   const width = cols * cellPx;
@@ -136,6 +159,21 @@ const GridCanvas: React.FC<GridCanvasProps> = ({
       }
     });
 
+    circles.forEach((c) => {
+      ctx.strokeStyle = c.color;
+      ctx.lineWidth = 2;
+      ctx.setLineDash(c.dashed ? [5, 3] : []);
+      ctx.beginPath();
+      ctx.arc((c.col + 0.5) * cellPx, (c.row + 0.5) * cellPx, Math.max(1, (c.radius + 0.5) * cellPx), 0, 2 * Math.PI);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (c.label) {
+        ctx.font = 'bold 12px Arial';
+        ctx.fillStyle = c.color;
+        ctx.fillText(c.label, (c.col - c.radius) * cellPx, Math.max(12, (c.row - c.radius) * cellPx - 4));
+      }
+    });
+
     markers.forEach((m) => {
       const x = (m.col + 0.5) * cellPx;
       const y = (m.row + 0.5) * cellPx;
@@ -159,7 +197,7 @@ const GridCanvas: React.FC<GridCanvasProps> = ({
       ctx.lineWidth = 2;
       ctx.strokeRect(selectedCell.col * cellPx - 2, selectedCell.row * cellPx - 2, cellPx + 4, cellPx + 4);
     }
-  }, [pixels, rows, cols, cellPx, width, height, outlines, markers, selectedCell]);
+  }, [pixels, rows, cols, cellPx, width, height, outlines, markers, selectedCell, circles]);
 
   /** Cell under the pointer; with clamp, the nearest cell when the pointer is outside the grid. */
   const cellAt = (e: React.PointerEvent<HTMLCanvasElement> | React.MouseEvent<HTMLCanvasElement>, clamp = false): GridCell | null => {
@@ -185,7 +223,7 @@ const GridCanvas: React.FC<GridCanvasProps> = ({
           onDrag(c, c, false);
         },
         onPointerMove: (e: React.PointerEvent<HTMLCanvasElement>) => {
-          setHover(cellAt(e));
+          updateHover(cellAt(e));
           const start = dragStart.current;
           if (start) {
             const c = cellAt(e, true);
@@ -200,7 +238,7 @@ const GridCanvas: React.FC<GridCanvasProps> = ({
         onPointerCancel: () => { dragStart.current = null; }
       }
     : {
-        onMouseMove: (e: React.MouseEvent<HTMLCanvasElement>) => setHover(cellAt(e)),
+        onMouseMove: (e: React.MouseEvent<HTMLCanvasElement>) => updateHover(cellAt(e)),
         onClick: (e: React.MouseEvent<HTMLCanvasElement>) => {
           const c = cellAt(e);
           if (c && onCellClick) onCellClick(c.row, c.col);
@@ -215,7 +253,7 @@ const GridCanvas: React.FC<GridCanvasProps> = ({
         height={height}
         style={{ width, maxWidth: '100%', height: 'auto', touchAction: onDrag ? 'none' : undefined }}
         className="border border-gray-300 cursor-crosshair block"
-        onMouseLeave={() => setHover(null)}
+        onMouseLeave={() => updateHover(null)}
         {...dragHandlers}
       />
       <div className="text-xs text-gray-600 mt-1 h-4">

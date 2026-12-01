@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { TissueSimulationResults } from '../../models/TissueModel';
 import { VisualizationMode } from '../../store/slices/tissueSlice';
 import { voltageColorStops, activationTimeColorStops, apdColorStops } from '../../utils/colorScales';
-import GridCanvas, { GridCell, GridOutline, cssGradient, gridPixels, rgbScale, NO_VALUE_RGB, NON_CONDUCTING_RGB } from '../common/GridCanvas';
+import GridCanvas, { GridCell, GridCircle, GridOutline, cssGradient, gridPixels, rgbScale, NO_VALUE_RGB, NON_CONDUCTING_RGB } from '../common/GridCanvas';
 
 interface TissueVisualizationProps {
   results: TissueSimulationResults;
@@ -14,6 +14,8 @@ interface TissueVisualizationProps {
   /** Drag mode (drawing S2) instead of clicking a cell. */
   onDrag?: (start: GridCell, current: GridCell, done: boolean) => void;
   idleHint?: string;
+  circles?: GridCircle[];
+  onHoverCell?: (cell: GridCell | null) => void;
 }
 
 const rgb = (c: [number, number, number]) => `rgb(${c.join(',')})`;
@@ -32,7 +34,7 @@ function range(values: number[][]): { min: number; max: number } | null {
 
 /** Voltage (per frame), first activation time or first-beat APD of every cell. */
 const TissueVisualization: React.FC<TissueVisualizationProps> = ({
-  results, visualizationMode, frameIndex, selectedCell, onCellClick, outlines, onDrag, idleHint
+  results, visualizationMode, frameIndex, selectedCell, onCellClick, outlines, onDrag, idleHint, circles, onHoverCell
 }) => {
   const { rows, cols } = results;
   const n = rows * cols;
@@ -92,6 +94,8 @@ const TissueVisualization: React.FC<TissueVisualizationProps> = ({
         describeCell={describeCell}
         onDrag={onDrag}
         idleHint={idleHint}
+        circles={circles}
+        onHoverCell={onHoverCell}
       />
       <div className="mt-2 text-xs text-gray-700 w-full max-w-md">
         <div className="font-medium mb-1">{legend.title}</div>

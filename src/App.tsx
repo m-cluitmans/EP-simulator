@@ -209,9 +209,6 @@ function App() {
               >
                 Cardiac Electrophysiology Platform
               </h1>
-              <div className="bg-yellow-600 text-white px-3 py-1 mt-2 rounded text-sm font-medium">
-                Warning: This app is fully AI-generated, not human-verified, and may contain mistakes
-              </div>
             </div>
             
             {/* Navigation */}

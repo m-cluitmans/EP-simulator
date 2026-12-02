@@ -109,9 +109,7 @@ const S1S2Controls: React.FC<S1S2ControlsProps> = ({ className = '', disabled })
                 />
               </div>
               <p className="text-xs text-gray-500 mt-1">
-                S2 starts at {(ARRHYTHMIA_S1_START + s1s2Protocol.couplingInterval).toFixed(0)} ms. With the default
-                Reentry settings, reentry starts at about 370–440 ms (default 400 ms). At 300–365 ms S2 falls in
-                refractory tissue and does not capture; from about 445 ms the S2 wave spreads in all directions.
+                S2 starts at {(ARRHYTHMIA_S1_START + s1s2Protocol.couplingInterval).toFixed(0)} ms.
               </p>
             </div>
             <Slider

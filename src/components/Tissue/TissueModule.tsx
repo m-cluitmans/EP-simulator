@@ -366,7 +366,7 @@ const TissueModule: React.FC = () => {
                     step={5}
                     unit="ms"
                     onChange={(v) => dispatch(updateTissueStimulus({ s2StartTime: v }))}
-                    hint={`Coupling interval (S2 start − S1 start): ${(stimulus.s2StartTime - stimulus.s1StartTime).toFixed(0)} ms. With the default settings, an S2 that starts at 400 ms or earlier falls in refractory tissue and does not capture.`}
+                    hint={`Coupling interval (S2 start − S1 start): ${(stimulus.s2StartTime - stimulus.s1StartTime).toFixed(0)} ms.`}
                   />
                   <Slider
                     id="s2-amplitude"

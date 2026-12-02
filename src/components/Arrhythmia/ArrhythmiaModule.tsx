@@ -221,9 +221,8 @@ const ArrhythmiaModule: React.FC = () => {
               className="mb-6"
             />
             <p className="mt-4 text-sm text-blue-600">
-              The Reentry setting gives S2 400 ms after S1, in the middle of the vulnerable window (about 370–440 ms
-              with these settings). Earlier, S2 falls in refractory tissue and does not capture; later, the tissue
-              around S2 has recovered and the S2 wave spreads in all directions.
+              The Reentry setting gives S2 400 ms after S1, inside the vulnerable window. Try earlier and later
+              coupling intervals to find where the window begins and ends.
             </p>
           </div>
         );

@@ -7,7 +7,7 @@ import { QuizQuestion } from './quizzes';
 export const arrhythmiaParameterTooltips = {
   s1s2Interval: {
     title: 'S1-S2 coupling interval (ms)',
-    content: `Time from S1 to S2. Reentry only starts when S2 falls in the vulnerable window. Too early: the tissue at the S2 site is still refractory, so S2 does not capture. Too late: the tissue around S2 has recovered on all sides, S2 spreads in every direction, and there is no unidirectional block. In a narrow window in between, S2 captures and its wave can spread only towards tissue that has recovered. That one-way spread can turn into reentry. A shorter interval is not simply more dangerous. With the default Reentry settings the window is about 370-440 ms: at 365 ms or less S2 does not capture, from about 445 ms S2 spreads in all directions.`,
+    content: `Time from S1 to S2. Reentry only starts when S2 falls in the vulnerable window. Too early: the tissue at the S2 site is still refractory, so S2 does not capture. Too late: the tissue around S2 has recovered on all sides, S2 spreads in every direction, and there is no unidirectional block. In a narrow window in between, S2 captures and its wave can spread only towards tissue that has recovered. That one-way spread can turn into reentry. A shorter interval is not simply more dangerous.`,
     physiological: 'In an electrophysiology study, the coupling interval of an extra stimulus is shortened step by step to find the refractory period and to test whether an arrhythmia can be induced'
   },
   s1Count: {

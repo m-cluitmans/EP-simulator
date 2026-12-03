@@ -14,11 +14,13 @@ import ActionPotentialPlot from './components/Cell/ActionPotentialPlot';
 import CellModule from './components/Cell/CellModule';
 import TissueModule from './components/Tissue/TissueModule';
 import ArrhythmiaModule from './components/Arrhythmia/ArrhythmiaModule';
+import ModelModule from './components/Model/ModelModule';
 import { decodeShareHash, isShareHash, shareLoadAction } from './utils/shareLink';
 
 // Application tabs
 enum AppTab {
   HOME = 'home',
+  MODEL = 'model',
   CELL = 'cell',
   TISSUE = 'tissue',
   ARRHYTHMIA = 'arrhythmia',
@@ -35,6 +37,12 @@ function App() {
   useEffect(() => {
     const applyHash = () => {
       const hash = window.location.hash;
+      // #model opens the Model tab (used by the class slides)
+      if (hash === '#model') {
+        setActiveTab(AppTab.MODEL);
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        return;
+      }
       if (!isShareHash(hash)) return;
       const { payload, adjusted } = decodeShareHash(hash);
       if (payload) {
@@ -79,8 +87,15 @@ function App() {
               This interactive application helps you understand cardiac electrophysiology concepts through
               visualization and simulation.
             </p>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full max-w-5xl">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 w-full max-w-6xl">
               {/* Module cards */}
+              <div 
+                className="bg-white rounded-lg shadow-lg p-6 cursor-pointer hover:shadow-xl transition-shadow"
+                onClick={() => setActiveTab(AppTab.MODEL)}
+              >
+                <h3 className="text-xl font-semibold text-primary mb-2">The Model</h3>
+                <p>The two equations behind every simulation, term by term, with an interactive phase plane.</p>
+              </div>
               <div 
                 className="bg-white rounded-lg shadow-lg p-6 cursor-pointer hover:shadow-xl transition-shadow"
                 onClick={() => setActiveTab(AppTab.CELL)}
@@ -117,6 +132,9 @@ function App() {
           </div>
         );
         
+      case AppTab.MODEL:
+        return <ModelModule />;
+
       case AppTab.CELL:
         return <CellModule />;
         
@@ -141,7 +159,7 @@ function App() {
               <ul className="list-disc pl-6 mb-4">
                 <li>
                   Cell: the Mitchell-Schaeffer model (2003), with two variables: the normalized voltage v
-                  and the gate h of the inward current.
+                  and the gate h of the inward current. The Model tab shows its equations term by term.
                 </li>
                 <li>
                   Tissue and arrhythmia: a 2D monodomain reaction-diffusion model, solved with forward Euler
@@ -213,6 +231,12 @@ function App() {
             
             {/* Navigation */}
             <nav className="flex space-x-4 mt-4 md:mt-0">
+              <button 
+                className={`px-4 py-2 rounded transition-colors ${activeTab === AppTab.MODEL ? 'bg-white text-primary' : 'text-white hover:bg-blue-700'}`}
+                onClick={() => setActiveTab(AppTab.MODEL)}
+              >
+                Model
+              </button>
               <button 
                 className={`px-4 py-2 rounded transition-colors ${activeTab === AppTab.CELL ? 'bg-white text-primary' : 'text-white hover:bg-blue-700'}`}
                 onClick={() => setActiveTab(AppTab.CELL)}

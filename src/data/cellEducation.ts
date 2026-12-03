@@ -101,6 +101,7 @@ export const actionPotentialEducation = {
         <li>APD ≈ τ<sub>close</sub> · ln(τ<sub>out</sub> / (4·τ<sub>in</sub>)). APD scales with τ<sub>close</sub>, and only with the logarithm of τ<sub>out</sub> and τ<sub>in</sub>. This is an approximation; the measured APD is somewhat longer.</li>
       </ul>
       <p>The time constants are in ms. Each parameter controls one feature of the action potential, which makes the model easy to explore. The link to real ion channels is an analogy.</p>
+      <p>The <strong>Model</strong> tab shows these equations colour-coded term by term, one action potential phase by phase, and an interactive phase plane.</p>
     `
   },
   clinical: {

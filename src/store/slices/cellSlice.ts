@@ -12,6 +12,12 @@ export interface CellStimulusSettings {
   s2Amplitude: number;
   s2Duration: number;
   s2StartTime: number;
+  /** Advanced mode only: pace with a train of S1 pulses instead of one. */
+  trainEnabled: boolean;
+  /** Basic cycle length of the train (ms). */
+  trainBcl: number;
+  /** Number of S1 pulses in the train. */
+  trainBeats: number;
 }
 
 export const DEFAULT_CELL_STIMULUS: CellStimulusSettings = {
@@ -23,7 +29,15 @@ export const DEFAULT_CELL_STIMULUS: CellStimulusSettings = {
   s2Amplitude: 1.0,
   s2Duration: 1.0,
   s2StartTime: 250.0,
+  trainEnabled: false,
+  trainBcl: 400,
+  trainBeats: 10,
 };
+
+/** Simulated time of a train run: long enough for the last beat to end. */
+export function trainTimeSpan(st: CellStimulusSettings): number {
+  return Math.max(st.timeSpan, st.startTime + st.trainBeats * st.trainBcl + 100);
+}
 
 interface CellState {
   params: MsParams;
@@ -57,9 +71,27 @@ const initialState: CellState = {
 
 export type { CellState };
 
-/** The simulation request for the current Cell tab settings. The Run button sends exactly this. */
-export function buildCellRequest(state: CellState): CellSimulationRequest {
+/**
+ * The simulation request for the current Cell tab settings. The Run button sends exactly this.
+ * The S1 train is used only in Advanced mode; it replaces S2 (use the restitution tool for S1-S2).
+ */
+export function buildCellRequest(state: CellState, advanced: boolean = false): CellSimulationRequest {
   const st = state.stimulus;
+  if (advanced && st.trainEnabled) {
+    return {
+      params: { ...state.params },
+      timeSpan: trainTimeSpan(st),
+      initialV: 0,
+      initialH: 1,
+      stimulusFn: {
+        amplitude: st.amplitude,
+        duration: st.duration,
+        start: st.startTime,
+        s2Enabled: false,
+        train: { bcl: st.trainBcl, beats: st.trainBeats },
+      },
+    };
+  }
   return {
     params: { ...state.params },
     timeSpan: st.timeSpan,

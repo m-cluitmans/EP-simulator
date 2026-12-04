@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useSelector } from 'react-redux';
+import { RootState } from '../../store';
 import { buildShareUrl, SharePayload } from '../../utils/shareLink';
 
 interface ShareLinkButtonProps {
@@ -15,6 +17,7 @@ const ShareLinkButton: React.FC<ShareLinkButtonProps> = ({ getPayload }) => {
   const [copied, setCopied] = useState(false);
   const [manualLink, setManualLink] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const advanced = useSelector((state: RootState) => state.ui.advanced);
 
   useEffect(() => {
     if (!copied) return;
@@ -27,7 +30,8 @@ const ShareLinkButton: React.FC<ShareLinkButtonProps> = ({ getPayload }) => {
   }, [manualLink]);
 
   const copy = async () => {
-    const link = buildShareUrl(getPayload());
+    // In Advanced mode the link also opens Advanced mode
+    const link = buildShareUrl(advanced ? { ...getPayload(), advanced: true } : getPayload());
     try {
       if (!navigator.clipboard || !window.isSecureContext) throw new Error('no clipboard');
       await navigator.clipboard.writeText(link);

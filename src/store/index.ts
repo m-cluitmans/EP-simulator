@@ -2,12 +2,14 @@ import { configureStore } from '@reduxjs/toolkit';
 import cellReducer from './slices/cellSlice';
 import tissueReducer from './slices/tissueSlice';
 import arrhythmiaReducer from './slices/arrhythmiaSlice';
+import uiReducer, { storeAdvanced } from './slices/uiSlice';
 
 export const store = configureStore({
   reducer: {
     cell: cellReducer,
     tissue: tissueReducer,
     arrhythmia: arrhythmiaReducer,
+    ui: uiReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({
@@ -28,6 +30,16 @@ export const store = configureStore({
         ? { ...action, payload: { ...action.payload, results: '<<results>>' } }
         : action,
   },
+});
+
+// Remember the Advanced switch in this browser
+let lastAdvanced = store.getState().ui.advanced;
+store.subscribe(() => {
+  const now = store.getState().ui.advanced;
+  if (now !== lastAdvanced) {
+    lastAdvanced = now;
+    storeAdvanced(now);
+  }
 });
 
 // Infer the `RootState` and `AppDispatch` types from the store itself

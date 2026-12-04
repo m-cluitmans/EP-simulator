@@ -77,7 +77,10 @@ export function simulateMitchellSchaeffer(
     const dv = (h * v * v * (1 - v)) / tau_in - v / tau_out + stimulus(t);
     const dh = v < v_gate ? (1 - h) / tau_open : -h / tau_close;
 
-    v = Math.max(0, Math.min(1, v + dt * dv));
+    // Clamp to [0, 1]; below 1e-30 counts as 0, so v decaying at rest never reaches
+    // subnormal floats, which are about 20 times slower to compute with
+    const vRaw = v + dt * dv;
+    v = vRaw < 1e-30 ? 0 : vRaw > 1 ? 1 : vRaw;
     h = Math.max(0, Math.min(1, h + dt * dh));
   }
 
@@ -151,8 +154,7 @@ export function calculateBeats(results: MsResults): Beat[] {
 export function cellStimulusWindows(request: CellSimulationRequest): StimulusWindow[] {
   const s = request.stimulusFn;
   if (!s) return [];
-  const s1Start = s.start ?? 5;
-  const windows: StimulusWindow[] = [{ startTime: s1Start, endTime: s1Start + (s.duration ?? 1) }];
+  const windows: StimulusWindow[] = s1Starts(request).map((t) => ({ startTime: t, endTime: t + (s.duration ?? 1) }));
   if (s.s2Enabled) {
     const s2Start = s.s2Start ?? 200;
     windows.push({ startTime: s2Start, endTime: s2Start + (s.s2Duration ?? 1) });
@@ -257,7 +259,19 @@ export interface CellSimulationRequest {
     s2Amplitude?: number;
     s2Duration?: number;
     s2Start?: number;
+    /** A train of S1 pulses (Advanced mode): `beats` pulses every `bcl` ms from `start`. */
+    train?: { bcl: number; beats: number };
   };
+}
+
+/** Start times (ms) of the S1 pulses of a request: one, or a train. */
+export function s1Starts(request: CellSimulationRequest): number[] {
+  const s = request.stimulusFn;
+  if (!s) return [];
+  const start = s.start ?? 5;
+  const train = s.train;
+  if (!train || !(train.beats > 1) || !(train.bcl > 0)) return [start];
+  return Array.from({ length: Math.floor(train.beats) }, (_, i) => start + i * train.bcl);
 }
 
 /** Run a cell simulation from a request object (used by the worker and the fallback). */
@@ -274,7 +288,19 @@ export function runCellRequest(request: CellSimulationRequest): MsResults {
   const s = request.stimulusFn;
   let stimulus: (t: number) => number = () => 0;
   if (s) {
-    const s1 = pulse(s.start ?? 5, s.duration ?? 1, s.amplitude ?? 1);
+    const starts = s1Starts(request);
+    const dur = s.duration ?? 1;
+    const amp = s.amplitude ?? 1;
+    let s1: (t: number) => number;
+    if (starts.length === 1) {
+      s1 = pulse(starts[0], dur, amp);
+    } else {
+      // Train: on for `dur` ms every bcl from the first start, `starts.length` times
+      const first = starts[0];
+      const bcl = starts[1] - starts[0];
+      const end = starts[starts.length - 1] + dur;
+      s1 = (t) => (t >= first && t < end && (t - first) % bcl < dur ? amp : 0);
+    }
     const s2 = s.s2Enabled ? pulse(s.s2Start ?? 200, s.s2Duration ?? 1, s.s2Amplitude ?? 1) : () => 0;
     stimulus = (t) => s1(t) + s2(t);
   }

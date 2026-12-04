@@ -1,0 +1,107 @@
+/**
+ * Advanced mode (MSB1007): off by default, and then the app is exactly the basic app the
+ * bachelor class uses; the header switch adds the extra tools; links can carry it.
+ */
+import React from 'react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import App from './App';
+import { store } from './store';
+import { setAdvanced } from './store/slices/uiSlice';
+import { buildCellRequest, updateCellStimulus } from './store/slices/cellSlice';
+import { decodeShareHash, defaultSettings, encodeShareHash } from './utils/shareLink';
+import { s1Starts } from './models/MitchellSchaefferModel';
+
+jest.setTimeout(120000);
+
+jest.mock('./hooks/createSimulationWorker', () => ({ createSimulationWorker: () => null }));
+
+beforeAll(() => {
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { value: () => null });
+});
+
+afterEach(() => {
+  act(() => {
+    store.dispatch(setAdvanced(false));
+  });
+});
+
+const nav = () => screen.getByRole('navigation');
+const ADVANCED_TEXTS = [/Pace with a train of S1 pulses/, /Run sweep/, /DI before/];
+
+test('basic mode (the default): no advanced controls in the Cell and Model tabs', () => {
+  expect(store.getState().ui.advanced).toBe(false);
+  render(<App />);
+  fireEvent.click(within(nav()).getByText('Cell'));
+  ADVANCED_TEXTS.forEach((t) => expect(screen.queryByText(t)).toBeNull());
+  fireEvent.click(within(nav()).getByText('Model'));
+  expect(screen.queryByText(/Advanced: the model in context/)).toBeNull();
+  expect(screen.getByRole('switch', { name: 'Advanced mode' })).toHaveAttribute('aria-checked', 'false');
+});
+
+test('the header switch adds the pacing train, the restitution tool and the Model sections', () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('switch', { name: 'Advanced mode' }));
+  expect(store.getState().ui.advanced).toBe(true);
+  fireEvent.click(within(nav()).getByText('Cell'));
+  expect(screen.getByText(/Pace with a train of S1 pulses/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Run sweep/ })).toBeInTheDocument();
+  fireEvent.click(within(nav()).getByText('Model'));
+  expect(screen.getByText(/Advanced: the model in context/)).toBeInTheDocument();
+  expect(screen.getByText('The gate as a two-state channel')).toBeInTheDocument();
+  expect(screen.getByText('From this app to openCARP')).toBeInTheDocument();
+});
+
+test('the train is used only in Advanced mode', () => {
+  act(() => {
+    store.dispatch(updateCellStimulus({ trainEnabled: true, trainBcl: 300, trainBeats: 5 }));
+  });
+  const basic = buildCellRequest(store.getState().cell, false);
+  expect(basic.stimulusFn?.train).toBeUndefined();
+  expect(basic.timeSpan).toBe(store.getState().cell.stimulus.timeSpan);
+  const adv = buildCellRequest(store.getState().cell, true);
+  expect(adv.stimulusFn?.train).toEqual({ bcl: 300, beats: 5 });
+  expect(s1Starts(adv)).toEqual([5, 305, 605, 905, 1205]);
+  expect(adv.timeSpan).toBeGreaterThanOrEqual(5 + 5 * 300);
+  act(() => {
+    store.dispatch(updateCellStimulus({ trainEnabled: false, trainBcl: 400, trainBeats: 10 }));
+  });
+});
+
+test('links: basic links carry no Advanced flag, advanced ones do, and #adv switches it on', () => {
+  const settings = defaultSettings('cell');
+  const basicHash = encodeShareHash({ tab: 'cell', settings });
+  expect(decodeShareHash(basicHash).payload?.advanced).toBeUndefined();
+  const trainSettings = { ...settings, stimulus: { ...settings.stimulus, trainEnabled: true, trainBcl: 250, trainBeats: 12 } };
+  const advHash = encodeShareHash({ tab: 'cell', settings: trainSettings, advanced: true });
+  const back = decodeShareHash(advHash).payload;
+  expect(back?.advanced).toBe(true);
+  expect(back?.tab === 'cell' && back.settings.stimulus.trainBcl).toBe(250);
+  expect(back?.tab === 'cell' && back.settings.stimulus.trainBeats).toBe(12);
+
+  window.history.replaceState(null, '', '/' + advHash);
+  render(<App />);
+  expect(store.getState().ui.advanced).toBe(true);
+  expect(screen.getByText(/Pace with a train of S1 pulses/)).toBeInTheDocument();
+});
+
+test('#model-adv opens the Model tab in Advanced mode', () => {
+  window.history.replaceState(null, '', '/#model-adv');
+  render(<App />);
+  expect(store.getState().ui.advanced).toBe(true);
+  expect(screen.getByText(/Advanced: the model in context/)).toBeInTheDocument();
+  expect(window.location.hash).toBe('');
+});
+
+test('the restitution tool runs a sweep in the page: ERP 200 ms for the Normal Cell at BCL 400', async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('switch', { name: 'Advanced mode' }));
+  fireEvent.click(within(nav()).getByText('Cell'));
+  fireEvent.click(screen.getByRole('button', { name: /Run sweep/ }));
+  expect(await screen.findByText('200 ms', {}, { timeout: 60000 })).toBeInTheDocument();
+  expect(screen.getByText(/ERP at this BCL/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Download CSV' })).toBeInTheDocument();
+  expect(screen.getByText('stays below 1')).toBeInTheDocument();
+  // With the stimulus responses the curve is steeper than 1
+  fireEvent.click(screen.getByLabelText(/Include the stimulus responses/));
+  expect(screen.getByText(/^DI 4\d ms$/)).toBeInTheDocument();
+});

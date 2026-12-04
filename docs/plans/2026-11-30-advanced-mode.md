@@ -1,139 +1,250 @@
-# Advanced mode for MSB1007 (plan, no code yet)
+# Advanced mode for MSB1007
 
-Date: 2026-11-30. Status: proposal.
+Date: 2026-11-30, rewritten 2026-12-03. Status: **committed** (scope agreed 3 Dec 2026). No code yet.
 
-## Goal
+## Why
 
-The app now serves the bachelor skills class (MSB1004, 3 Dec 2026). The master course MSB1007
-(January 2027) needs more: measure restitution, intervene in a running arrhythmia, and link
-tissue activity to an ECG. We keep one app with two modes:
+The app served the MSB1004 skills class on 3 Dec 2026 (bachelor, 3 hours, predict–run–explain).
+MSB1007 (MSc elective, Jan–Mar 2027) uses it in two roles:
 
-- **Basic** (default): what MSB1004 uses today. Nothing changes for them.
-- **Advanced**: a toggle in the header ("Advanced tools"). It shows extra panels in the existing
-  tabs. The choice is remembered per browser and can be set by a share link (`adv: true`).
+- a **concept tool in the lectures**, where the course's maths spine needs intuition before code;
+- a **warm-up tutorial** (about 2 hours) before the first OpenCARP tutorial.
 
-Rules for every candidate below:
+It is not used in the assignments: OpenCARP stays the hands-on and assessment tool (see *Bridge to
+OpenCARP* below). The course's maths spine:
 
-- Basic mode looks and behaves exactly as now. Advanced panels are separate components that are
-  not rendered in basic mode.
-- Units stay ms, normalized voltage and grid cells. The same activation (v up through 0.5) and
-  APD (to v down through 0.1) definitions.
-- Each new measurement gets a shared helper in `src/models/` with unit tests, like
-  `wavelength.ts`.
-- New settings go into the share link (version stays 1; new fields are optional, so old links keep
-  working).
+membrane equation → HH → Markov + fitting → restitution, alternans → cable → monodomain → CV,
+wavelength, source–sink → S1–S2, reentry, scar → whole heart (ECG) → population
 
-## Candidates
+The EPC asks that students show their own understanding in order to pass, so the app's job in
+MSB1007 is maths that students predict on paper and then check, not more looking.
 
-### 1. Restitution tool (Cell tab)
+## Learning goals for the app in MSB1007
 
-- **Teaching purpose.** APD depends on the preceding diastolic interval (DI). Where the APD
-  restitution curve is steeper than 1, small changes in DI grow from beat to beat (alternans,
-  wave break). Students build the curve themselves instead of reading it.
-- **UI.** An "APD restitution" panel under the action potential plot. Inputs: S1 settings (from
-  the tab), S2 range (start, end, step; default 150 to 500 ms in 10 ms steps), and "Run sweep".
-  Output: a plot of S2 APD against DI (DI = S2 activation minus the end of the S1 action
-  potential), points for each S2 time, S2 times that did not capture marked on the axis, and the
-  point where the slope is 1 marked with a dashed tangent. A table below the plot, and "Download
-  CSV".
-- **Engine.** None for the model. A sweep helper `restitutionSweep(params, s1, s2Times)` that calls
-  `runCellRequest` per S2 time, uses `classifyCellBeats`, and returns `{s2Time, di, apd,
-  captured}`. Slope by finite differences on the captured points, smoothed over 3 points;
-  report the DI where it crosses 1 (linear interpolation), or "slope stays below 1".
-  Runs in the cell worker (about 40 single-cell runs; well under a second).
-- **Effort.** S (1-2 days).
-- **Risks.** Near the refractory period the S2 response is graded, and the stimulus-response rule
-  (APD under half the S1 APD) cuts the curve off at a fixed point. Show those points in grey
-  rather than hiding them. The slope-1 point is sensitive to the step size; use 5 ms near the
-  steep part.
-- **Tests.** The curve rises with DI for all presets; Long APD lies above Normal; the first
-  captured S2 matches the effective refractory period in the answer key (Normal about 200 ms
-  coupling); the slope-1 DI is stable within 10 ms between 5 and 10 ms steps.
+| # | After the tutorial or lecture demo, students can… | Spine, course ILO | vs MSB1004 |
+|---|---|---|---|
+| 1 | derive the threshold (≈ τ_in/τ_out), the fold (h = 4τ_in/τ_out) and an APD estimate (τ_close·ln(τ_out/4τ_in)) from the equations, and say what a two-variable model keeps and leaves out compared with HH and ten Tusscher | membrane eq., HH · ILO 3 | deeper |
+| 2 | explain the gate h as the simplest Markov model (two states, rates switched by voltage) and how HH gates and multi-state channel models extend it | Markov · ILO 4 (rewritten) | new |
+| 3 | measure an APD restitution curve with pre-pacing and S1–S2, relate its shape to the recovery of h (τ_open), and predict alternans and 2:1 block from its slope | restitution · ILO 1, 3 | new |
+| 4 | say which parameters each measurement constrains (APD, threshold, restitution, CV), and fit 2–3 parameters to a restitution curve | fitting · ILO 5 (rewritten) | new |
+| 5 | derive CV ∝ √D, explain source–sink (a too-small S2, block at an isthmus exit), and compute the wavelength with the ERP as well as the APD | cable, monodomain · new tissue ILO | same concept, more maths |
+| 6 | induce reentry, find the vulnerable window, and predict how a "mutation" (a parameter change) moves it | S1–S2, reentry · ILO 1, 7 | same level, faster, then predicted |
+| 7 | predict and test whether lengthening refractoriness, slowing conduction or a shock stops a reentry, and explain why a partial shock may fail | therapy · ILO 2 | new |
+| 8 | read a pseudo-ECG: QRS and T, T-wave polarity from the repolarization gradient, QT for Long and Short APD, VT during reentry | whole heart, ECG · ILO 2, 7 | new |
 
-### 2. Interventions during a run (Arrhythmia tab)
+Goals 1, 5 and 6 are MSB1004 concepts that come back. They mostly need more time and maths in the
+warm-up tutorial, not new features.
 
-- **Teaching purpose.** Students start a reentry and then try to stop it: with a "drug" that
-  lengthens the APD (and so the wavelength) or with a shock. This connects the wavelength idea
-  to therapy (class III drugs, defibrillation, ablation-like block).
-- **UI.** An "Interventions" panel with up to three events, each with a time (ms) and a type:
-  - *Change τ_close*: new value, everywhere or in a rectangle or disc.
-  - *Shock*: amplitude and duration, applied to all cells or a chosen fraction (for example a
-    large rectangle), to show that a partial shock can fail.
-  Events appear as markers on the time slider. The "What happened" panel adds "Reentry stopped at
-  … ms" or "still going".
-- **Engine.** The solver already keeps a per-cell `invTauClose` array and takes a list of
-  stimulus regions. A shock is a `StimulusRegion` with many cells: no solver change. A τ_close
-  change needs a list of `{time, cells, tauClose}` events that rewrite `invTauClose` at the right
-  step (and on the SIMD path the same array is used, so no kernel change). The reentry analysis
-  needs to know the shock time, so that activations caused by the shock count as stimulated
-  (add the shock to `stimuli`, which the stimulus-response rule already reads).
-- **Effort.** M (3-5 days, including the "reentry stopped" readout).
-- **Risks.** "Reentry stopped" must not be confused with the end of the run: report the last
-  reentrant activation time. A shock in the stimulus-response window may create short graded
-  responses; the existing rule handles those. Students may expect real drug names; keep the
-  label "change τ_close" and say in the text that it is an analogy.
+## Rules
+
+- **Basic mode stays exactly as MSB1004 uses it.** Advanced panels are separate components that are
+  not rendered in basic mode. A test renders each tab in basic mode and checks that no advanced
+  control is present; the MSB1004 deck links (share links without `adv`) open in basic mode.
+- **The Advanced switch is visible in the header**, off by default (decided 3 Dec). The choice is
+  remembered per browser (`localStorage`, wrapped in try/catch) and can be set by a share link
+  (`adv: true`, optional field, link version stays 1 so old links keep working).
+- Units stay ms, normalized voltage and grid cells. The same activation (v up through 0.5) and APD
+  (v down through 0.1) definitions. The capture rule (APD ≥ ½ of the first APD) stays and is shown
+  as a convention where it matters.
+- Each new measurement gets a shared helper in `src/models/` with unit tests, like `wavelength.ts`
+  and `msAnalysis.ts`.
+- Every number used in a handout, slide or answer key is measured in the browser before it is used.
+- Work on a branch with tests and a production build; deploy only after an explicit go
+  (`build-next` → swap, keep `build-prev`).
+
+## Work, in the order the course needs it
+
+Week numbers refer to the draft MSB1007 week plan (week 1 cell, week 3 tissue theory lecture).
+
+### 0. Advanced toggle (week 1) · ½ day
+
+Header switch "Advanced", Redux flag `advanced`, share-link field `adv`, the basic-mode test above.
+The About text gets one paragraph on what Advanced adds.
+
+### 1. Model tab, advanced sections (week 1) · 1 day · goals 1, 2, 4
+
+Shown under the existing sections when Advanced is on:
+
+- **h as a two-state channel.** State diagram C ⇄ O with rates 1/τ_open (when v < v_gate) and
+  1/τ_close (when v ≥ v_gate); the ODE written as the master equation of that diagram; then the HH
+  gate (voltage-dependent α, β) and a multi-state Markov channel as the next steps. One sentence on
+  how a patient-state Markov model (population lecture) differs: discrete time, states of a
+  patient, not of a channel.
+- **MS against HH.** The membrane equation C_m dV/dt = −ΣI, scaled; J_in ↔ I_Na (with h as its
+  inactivation), J_out ↔ the repolarizing K⁺ currents, what is lost (Ca²⁺, plateau shape, ion
+  concentrations, rate dependence beyond h).
+- **What each measurement tells you (identifiability).** Table: APD → only the combination
+  τ_close·ln(τ_out/4τ_in); minimum stimulus → τ_in/τ_out; restitution → τ_open (and τ_close); CV →
+  D/τ_in (and τ_in/τ_out). Consequence: fitting τ_close and τ_in to an APD alone has many solutions.
+
+### 2. Cell tab: pacing train and restitution tool (weeks 1–2) · 2–3 days · goals 3, 4
+
+- **Pacing train.** S1 train: basic cycle length (BCL) and number of beats; a beat table with APD per
+  beat. Shows APD adaptation to steady state (why OpenCARP simulations need pre-pacing).
+- **Restitution sweep.** After the train, an S2 at a range of coupling intervals (start, end, step).
+  Two protocols: **S1–S2** (fixed BCL, varying S2) and **dynamic** (steady-state APD per BCL).
+  Plot: APD against DI (DI = S2 activation minus the end of the previous AP); non-captured S2
+  responses in grey; the point where the slope is 1 marked with a dashed tangent; the **ERP**
+  (earliest captured S2 start minus the S1 start, as in the MSB1004 handout) as a readout. Table and **Download CSV**.
+- **Engine.** None. `restitutionSweep(params, protocol)` in `src/models/restitution.ts` calls
+  `runCellRequest` per point (the request gets a list of stimuli instead of S1/S2 only; keep the old
+  fields working). Slope by central differences on captured points; the slope-1 DI by linear
+  interpolation, or "slope stays below 1".
+- **Measured beforehand (Python, same equations, dt 0.01, default cell):**
+  steady-state APD 164 ms at BCL 600, 156 at 400, 144 at 300, 119 at 200, 104 at 160;
+  **alternans at BCL 150 (100/99) and 140 (103/86)**; **2:1 block at BCL 130** (127/30, the 30 ms
+  responses are stimulus responses). So the default cell shows adaptation, alternans and 2:1 block
+  in one sweep. Larger τ_open (300, 600) shortens the APD and removes alternans down to BCL 160.
+  To re-measure in the app before use.
+- **Tests.** Steady state reached within the train at BCL 400; the alternans and 2:1 numbers above
+  within a few ms; Long APD curve lies above Normal; ERP matches the Cell tab's earliest capture
+  (Normal: S2 at 205 ms with S1 at 5 ms); CSV has one row per point; slope-1 DI stable within
+  10 ms between 5 and 10 ms steps.
+- **Fitting stays outside the app.** Students fit τ_close and τ_open to the CSV in Python (SciPy),
+  the same loop they later run against OpenCARP. A teacher-made "mystery cell" CSV makes it an
+  identifiability puzzle.
+
+### 3. Tissue and Arrhythmia: isthmus and ERP wavelength (week 3) · 1 day · goals 5, 6
+
+- **Isthmus preset** (Arrhythmia substrate): two circular scars with an adjustable gap, the geometry
+  the 2026 integration fix asks for. Gap width as a slider; narrow gaps show source–sink block at the
+  isthmus exit. Uses the existing non-conducting mask (no solver change).
+- **Wavelength with the ERP.** Advanced adds a row "Wavelength (CV × ERP)" next to CV × APD, with the
+  ERP taken from the Cell tab protocol for the same cell parameters, and a tooltip on why the two
+  differ (the 2026 materials used both without saying so).
+- **Source–sink with existing tools.** A tutorial task, no code: draw a small S2 (a few cells) in
+  fully recovered tissue and find the smallest square that propagates.
+- **Tests.** The isthmus preset with a wide gap conducts and with a narrow gap blocks (measure the
+  critical width first); the ERP wavelength equals CV × ERP.
+
+### 4. Interventions during a run (Arrhythmia tab, weeks 3–4) · 3–5 days · goal 7
+
+- **UI.** An "Interventions" panel with up to three events, each a time (ms) and a type:
+  - *Change τ_close* (lengthen refractoriness, like a class III drug) or *change τ_in* (slower
+    upstroke and conduction, like a class I drug; decided 3 Dec to include both), everywhere or in a
+    drawn rectangle. The text says these are analogies, not drug models.
+  - *Shock*: amplitude and duration, on all cells or a drawn rectangle (a partial shock).
+  Events appear as markers on the time slider. "What happened" adds "Reentry stopped at … ms"
+  (the last reentrant activation) or "still going at the end of the run".
+- **Engine.** A shock is a `StimulusRegion` with many cells: no solver change. Parameter changes are
+  a list of `{time, cells, param, value}` events that rewrite the per-cell arrays at the right step
+  (`invTauClose` exists; `tau_in` needs the same per-cell treatment, also in the SIMD kernel). Shocks
+  are added to `stimuli`, so the stimulus-response rule treats shock-driven activations correctly.
 - **Tests.** τ_close raised to 150 at 600 ms everywhere stops the default reentry within two
-  cycles; a full shock at 700 ms stops it; a shock covering only the left half does not (or
-  report what the model does and test that); events at time 0 behave like the static setting.
+  cycles; a full shock at 700 ms stops it; a left-half shock: report and test what the model does;
+  τ_in raised: measure (may slow and stop, or not); an event at time 0 equals the static setting;
+  SIMD and scalar paths give the same result.
 
-### 3. Pseudo-ECG (Tissue and Arrhythmia tabs)
+### 5. Pseudo-ECG (Tissue and Arrhythmia tabs, weeks 3–5) · 2–4 days · goal 8
 
-- **Teaching purpose.** Link the activation and repolarization maps to a signal clinicians know.
-  Planar wave: a QRS-like deflection and a T wave. Reentry: a sine-like monomorphic signal
-  (as in ventricular tachycardia) whose period is the cycle length.
-- **UI.** A trace under the tissue map, with a vertical line at the current frame time. One or two
-  electrode positions, shown as a marker that can be dragged outside or on the edge of the grid.
-- **Engine.** Post-processing only, from the saved frames (every 5 ms):
-  `φ(x0) = Σ_cells ∇v · ∇(1/r)`, with r the distance from the cell to the electrode at a small
-  height above the sheet (for example 10 cells), using central differences for ∇v. This is the
-  usual unipolar far-field formula up to a constant; we show it without units ("arbitrary
-  units"). 5 ms sampling is coarse for a QRS; if needed, save a coarser voltage field every 1 ms
-  only for the ECG (40 kB per frame is too much at 1 ms for long runs, but the sum can be computed
-  inside the solver loop every 1 ms for one or two electrodes at low cost).
-- **Effort.** M (3-4 days with in-loop sampling; 1-2 days post-hoc only).
-- **Risks.** Students may read it as a 12-lead ECG. Label it "pseudo-ECG (one unipolar electrode,
-  arbitrary units)". Sign conventions differ between textbooks; pick one and state it.
-- **Tests.** A planar wave moving towards the electrode gives a positive deflection; the signal is
-  flat before S1 and after full repolarization; for the default reentry the dominant period
-  equals the measured cycle length within 10 %.
+- **What.** One unipolar electrode, φ(x₀) = Σ ∇v · ∇(1/r), r from each cell to the electrode at a
+  small height above the sheet; arbitrary units, labelled "pseudo-ECG (one electrode, arbitrary
+  units)", sign convention stated. Trace under the map with a line at the current frame; the
+  electrode as a draggable marker at the edge.
+- **First version post-hoc** from the saved frames (every 5 ms). If the QRS is too coarse, compute
+  the sum inside the solver loop every 1 ms for one or two electrodes.
+- **Lessons it must show:** planar wave towards the electrode → positive QRS; the T wave's polarity
+  flips with the direction of the repolarization gradient; QT longer for Long APD, shorter for Short
+  APD; reentry → a monomorphic VT-like signal with period = cycle length.
+- **Tests.** Flat before S1 and after full repolarization; sign of the QRS for a wave towards and
+  away from the electrode; T polarity with the gradient on and reversed; the dominant period during
+  the default reentry equals the measured cycle length within 10 %.
 
-### 4. Prediction prompts and lab log
+### 6. One week of testing with a teacher · 5 days
 
-- **Teaching purpose.** Predict, then test. Writing a prediction before pressing Run makes the
-  result stick, and a log helps pairs write their report.
-- **UI.** A small "Your prediction" text box above the Run button. On Run, the prediction, the tab,
-  a summary of the settings (the share link) and the key results (APD, CV, wavelength, reentry
-  yes/no, cycle length) are added to a "Lab log" side panel. "Export log" downloads a Markdown or
-  CSV file. "Clear log" asks for confirmation.
-- **Engine.** None. The log lives in `localStorage` (per browser; nothing leaves the computer).
-- **Effort.** S (1-2 days).
-- **Risks.** `localStorage` can be cleared or blocked; say on the panel that the log stays in this
-  browser and to export it before closing. Do not collect names.
-- **Tests.** An entry is added per run with the right tab and results; export contains the share
-  link; the app works when `localStorage` throws.
+Every handout and slide number measured in the browser; a give-away check (no app text answers a
+task); basic mode checked against the MSB1004 deck links.
 
-### 5. Other options (short)
+**Estimate:** about 10–14 build days plus the test week, so start now to be ready for late January
+2027.
 
-- **Anisotropy.** Different D along and across fibres (two coefficients, fibres along the x axis).
-  Teaches why CV and wavelength depend on direction. Engine change in the Laplacian and the SIMD
-  kernel; texts that now say "isotropic" must change. Effort M. Worth it, but after 1-4.
-- **1D cable for CV restitution.** A one-row strip paced at a decreasing S1-S1 interval, plotting CV
-  against DI. Cheap (runs on a 1 x 200 grid). Effort S-M. Pairs well with the restitution tool.
-- **Larger grid (e.g. 200 x 200).** Lets Long APD reentry fit (its wavelength is close to the
-  100-cell width). Costs 4 times the time and memory; frames would need to be saved less often.
-  Effort S for the setting, M to keep memory under control.
-- **Pacing train (several S1 beats).** Needed for steady-state restitution and alternans. Effort S
-  (the stimulus list already supports it).
+## Progress
 
-## Recommended order
+**3 Dec 2026, branch `advanced-mode` (not committed, not deployed):** items 0, 1 and 2 are built.
 
-1. Restitution tool (S) and prediction prompts with the lab log (S). Both are independent of the
-   tissue engine and low risk.
-2. Interventions: τ_close change and shock (M). The strongest link to the wavelength idea taught
-   in MSB1004.
-3. Pseudo-ECG, post-hoc version first (M).
-4. Later: 1D cable for CV restitution, pacing train, anisotropy, larger grid.
+- Header switch (`ui.advanced`, remembered in `localStorage`), share-link field `a`, and `#adv` /
+  `#model-adv` hashes. Basic mode test in `src/advancedMode.test.tsx`.
+- Model tab: the four advanced cards (two-state channel, MS against HH, identifiability, from this
+  app to openCARP) in `src/components/Model/ModelAdvanced.tsx`.
+- Cell tab: S1 train (BCL, number of pulses; S2 off while the train is on), a DI column in the beat
+  table, and the restitution tool (`src/models/restitution.ts`, `src/components/Cell/RestitutionPanel.tsx`)
+  with S1–S2 and dynamic protocols, slope, slope-1 point, ERP, patterns, table and CSV. The sweep uses a
+  lean integrator (beats only); in Edge an S1–S2 sweep of 36 points takes about 1 s and a dynamic
+  sweep of 49 BCLs about 2 s.
+- v below 1e-30 is now set to 0 in the cell integrators: v decaying at rest reached subnormal floats,
+  which made long runs about 20 times slower. Results change by less than 1e-30.
+- 103 tests pass (14 new) and the production build compiles.
 
-What fits before mid-January 2027 (about 5 working weeks with the holidays): items 1 to 3, plus the
-Advanced toggle itself (S). Anisotropy and a larger grid should wait until after MSB1007, because
-they touch the solver and many texts. Plan one week of testing with a teacher before the course.
+**Measured with the tool (defaults: S1 amplitude 1, 1 ms; S1–S2 after 10 pulses at BCL 400; dynamic
+with 20 pulses per BCL):**
+
+| Cell | APD from rest | Last S1 APD (BCL 400) | ERP (BCL 400) | S1–S2 steepest slope (APs only / with stimulus responses) | Dynamic: alternans, 2:1 |
+|---|---|---|---|---|---|
+| Normal | 165.4 | 155.9 | 200 | 0.88 / 1.89 (slope 1 at DI 43) | alternans at BCL 150 (103/96 ms), 2:1 at ≤ 140 |
+| Long APD | 286.7 | 246.8 | 290 | 1.59, slope 1 at DI 76 / 3.79 | alternans at BCL 280–300, 2:1 at ≤ 270 |
+| Short APD | 93.5 | 90.7 | 130 | 0.53 / 0.95 | none down to BCL 120 |
+
+Teaching point: for the Normal Cell the S1–S2 curve of full action potentials never gets steeper than
+1, yet dynamic pacing gives alternans at BCL 150. The steep part of the curve lies among the short
+graded responses that the capture rule (APD ≥ ½ first APD) does not count. The checkbox "Include the
+stimulus responses" shows it; the measurement rule is part of the result. Long APD shows the textbook
+case (slope > 1 and alternans).
+
+Next: item 3 (isthmus preset, ERP wavelength), then interventions and the pseudo-ECG.
+
+## Bridge to OpenCARP
+
+OpenCARP stays the tool students work and are assessed with: ionic models (tenTusscherPanfilov in
+Mini 1 and the integration), mutations as conductance changes, physical units, meshes, scar and
+border zone, scripts as a research workflow. The app cannot do any of that, and should not try. It
+gives the intuition and the maths in seconds, so that the OpenCARP hours go to the questions that
+need a real ionic model.
+
+**Same experiment, two tools.** Each app experiment has a twin in last year's OpenCARP material:
+
+| App (warm-up, lectures) | OpenCARP (2025–26 material) | What carries over |
+|---|---|---|
+| Pacing train, restitution tool | Mini 1 step 4 (S1–S2 or dynamic restitution, max slope), openCARP example 02B_APD_restitution | protocol words (BCL, S2, DI, max slope), pre-pacing, the capture question |
+| Tissue CV, D, wavelength | Skills 5.2 `tissue_lab.py` (CV, APD, λ of a mutation) | CV ∝ √D, λ = CV × APD or ERP |
+| Isthmus, obstacle, fibrosis | Skills 5.3 (scar + border zone) | source–sink, slow conduction, anchoring |
+| Vulnerable window | Skills 5.4 (S1–S2 window) | the S2 sweep must bracket the ERP |
+| Interventions, pseudo-ECG | lectures, integration discussion | wavelength and therapy, link to ECG |
+
+**Translation table** (in the warm-up handout and in the Model tab's advanced section):
+
+| App | OpenCARP |
+|---|---|
+| ms | ms |
+| normalized v (0–1) | V_m in mV |
+| grid cells | mm (mesh resolution, 0.2 mm in `tissue_lab.py`) |
+| D (cells²/ms) | conductivities σ (S/m); monodomain D = σ / (β C_m) |
+| τ_in (inward current, upstroke) | mainly G_Na |
+| τ_close (APD) | the repolarizing currents (G_Kr, G_Ks, …) and Ca²⁺ handling |
+| APD to v = 0.1 | APD90 |
+| capture = APD ≥ ½ first APD | to define yourself |
+
+The last two rows are exactly where 2026 students went wrong: changing conductivity to model a
+repolarization change, a wavelength with ERP in one place and APD90 in another, and an S2 sweep
+below the APD.
+
+**One model in both tools.** openCARP ships a Mitchell–Schaeffer model (carputils lists defaults
+τ_in 0.3, τ_out 5, τ_open 120, τ_close 150, V_gate 0.13; to check with
+`bench --imp=MitchellSchaeffer --imp-info` in the course's openCARP version, including how V_m is
+scaled). That allows a first OpenCARP exercise that only changes the tool: run `bench` with the app's
+parameters and get the app's AP back, then swap to tenTusscherPanfilov and see what a real ionic
+model adds (plateau, APD about 300 ms, its own restitution). It also gives the light fitting
+exercise the course wants: fit MS (τ_close, τ_open) to the tenTusscher restitution curve from
+Mini 1. That is "fitting only on a simple model", with identifiability built in.
+
+**Optional feature (½ day, not yet agreed):** an "OpenCARP equivalent" box in Advanced that shows
+the `bench` command for the current Cell settings. Only after the check above.
+
+**Predictions as the hand-over.** The warm-up ends with each pair writing predictions to test in
+OpenCARP, for example: "the tenTusscher restitution slope is steeper/flatter than MS", "the
+vulnerable window lies above ≈ 300 ms because the APD is longer", "halving G_Ks lengthens the APD
+but leaves CV unchanged". The first OpenCARP tutorial starts by checking them.
+
+## Deferred until after MSB1007
+
+Per-cell conduction (a real border zone with low D), anisotropy, a larger grid, CV restitution in a
+1D cable, the prediction prompts and lab log, moving from Create React App to Vite.

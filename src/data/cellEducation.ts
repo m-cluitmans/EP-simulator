@@ -34,6 +34,10 @@ export const cellParameterTooltips = {
 };
 
 export const cellMeasurementTooltips = {
+  di: {
+    title: 'Diastolic interval (DI, ms)',
+    content: `Time from the end of the previous beat (v below 0.1) to the upstroke of this one (v above 0.5): how long the cell had to recover. The APD of a beat depends on the DI before it (restitution).`,
+  },
   apd: {
     title: 'Action potential duration (APD, ms)',
     content: `Measured per beat, from activation (v rising through 0.5) to the moment v falls back below 0.1. This is close to APD90. The Tissue and Arrhythmia tabs use the same definition.`,
@@ -195,6 +199,14 @@ export const cellModuleQuizQuestions: QuizQuestion[] = [
 ];
 
 export const stimulusParameterTooltips = {
+  train: {
+    title: 'Pacing train (Advanced)',
+    content: `Give a series of S1 pulses at a fixed interval instead of one. Watch the APD change from beat to beat until it settles (steady state), and at short intervals alternate (alternans) or skip beats (2:1 block).`,
+  },
+  trainBcl: {
+    title: 'Basic cycle length (BCL, ms)',
+    content: `Time between the starts of two S1 pulses. A BCL of 1000 ms is 60 beats per minute; 400 ms is 150 per minute.`,
+  },
   amplitude: {
     title: 'Stimulus amplitude',
     content: `Size of the stimulus current, added to dv/dt during the pulse (normalized voltage per ms). The charge delivered is amplitude × duration. A larger value excites the cell more easily.`,

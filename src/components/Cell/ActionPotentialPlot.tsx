@@ -240,19 +240,29 @@ const ActionPotentialPlot: React.FC<ActionPotentialPlotProps> = ({
       .attr('text-anchor', 'middle')
       .text('Gate h (0–1)');
     
+    // Long runs (a pacing train in Advanced mode) are thinned to at most ~60,000 points
+    // for drawing; runs of up to 1500 ms are drawn in full, as before
+    const thin = (arr: number[]): number[] => {
+      const stride = arr.length > 150000 ? Math.ceil(arr.length / 60000) : 1;
+      return stride === 1 ? arr : arr.filter((_, i) => i % stride === 0);
+    };
+    const tPlot = thin(time);
+    const vPlot = thin(v);
+    const hPlot = thin(h);
+
     // Create voltage line
     const voltageLine = d3.line<number>()
-      .x((_, i) => xScale(time[i]))
+      .x((_, i) => xScale(tPlot[i]))
       .y(d => yVoltageScale(d));
     
     // Create gate line
     const gateLine = d3.line<number>()
-      .x((_, i) => xScale(time[i]))
+      .x((_, i) => xScale(tPlot[i]))
       .y(d => yGateScale(d));
     
     // Add voltage path
     g.append('path')
-      .datum(v)
+      .datum(vPlot)
       .attr('fill', 'none')
       .attr('stroke', 'steelblue')
       .attr('stroke-width', 2)
@@ -260,7 +270,7 @@ const ActionPotentialPlot: React.FC<ActionPotentialPlotProps> = ({
     
     // Add gate path
     g.append('path')
-      .datum(h)
+      .datum(hPlot)
       .attr('fill', 'none')
       .attr('stroke', 'orange')
       .attr('stroke-opacity', 0.7)
@@ -270,12 +280,13 @@ const ActionPotentialPlot: React.FC<ActionPotentialPlotProps> = ({
     
     // Plot comparison data if available
     if (showComparison && comparisonData) {
+      const tCmp = thin(comparisonData.time);
       const comparisonVoltageLine = d3.line<number>()
-        .x((_, i) => xScale(comparisonData.time[i]))
+        .x((_, i) => xScale(tCmp[i]))
         .y(d => yVoltageScale(d));
       
       g.append('path')
-        .datum(comparisonData.v)
+        .datum(thin(comparisonData.v))
         .attr('fill', 'none')
         .attr('stroke', 'red')
         .attr('stroke-width', 1.5)

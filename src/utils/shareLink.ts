@@ -73,10 +73,12 @@ export interface ArrhythmiaShare {
   simulationDuration: number;
 }
 
-export type SharePayload =
+/** `advanced`: the link also switches on Advanced mode (field `a`, written only when true). */
+export type SharePayload = (
   | { tab: 'cell'; settings: CellShare }
   | { tab: 'tissue'; settings: TissueShare }
-  | { tab: 'arrhythmia'; settings: ArrhythmiaShare };
+  | { tab: 'arrhythmia'; settings: ArrhythmiaShare }
+) & { advanced?: boolean };
 
 export interface DecodeResult {
   /** null when the link could not be read at all (then use the defaults). */
@@ -120,6 +122,10 @@ const CELL_FIELDS: FieldSpec[] = [
   num('a2', ['stimulus', 's2Amplitude'], 0.01, 2),
   num('d2', ['stimulus', 's2Duration'], 0.5, 5),
   num('st2', ['stimulus', 's2StartTime'], 20, (s) => s.stimulus.timeSpan - 10),
+  // Advanced mode: S1 train
+  bool('tr', ['stimulus', 'trainEnabled']),
+  num('bcl', ['stimulus', 'trainBcl'], 100, 1000),
+  int('nb', ['stimulus', 'trainBeats'], 2, 30),
 ];
 
 // rows/cols come first: the S2 and obstacle positions are clamped to the grid
@@ -311,7 +317,9 @@ export function encodeShareHash(payload: SharePayload): string {
     if (value === undefined || value === getPath(defaults, f.path)) continue;
     diff[f.key] = typeof value === 'number' ? tidy(value) : value;
   }
-  const json = JSON.stringify({ v: SHARE_VERSION, t: payload.tab, s: diff });
+  const json = JSON.stringify(
+    payload.advanced ? { v: SHARE_VERSION, t: payload.tab, a: true, s: diff } : { v: SHARE_VERSION, t: payload.tab, s: diff }
+  );
   return SHARE_HASH_PREFIX + toBase64Url(json);
 }
 
@@ -385,7 +393,9 @@ export function decodeShareHash(hash: string): DecodeResult {
         if (!adjusted.includes(f.key)) adjusted.push(f.key);
       }
     }
-    return { payload: { tab, settings } as SharePayload, adjusted };
+    const payload = { tab, settings } as SharePayload;
+    if (data.a === true) payload.advanced = true;
+    return { payload, adjusted };
   } catch {
     return fail('damaged link');
   }

@@ -16,6 +16,8 @@ import TissueModule from './components/Tissue/TissueModule';
 import ArrhythmiaModule from './components/Arrhythmia/ArrhythmiaModule';
 import ModelModule from './components/Model/ModelModule';
 import { decodeShareHash, isShareHash, shareLoadAction } from './utils/shareLink';
+import AdvancedToggle from './components/common/AdvancedToggle';
+import { setAdvanced } from './store/slices/uiSlice';
 
 // Application tabs
 enum AppTab {
@@ -43,10 +45,18 @@ function App() {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
         return;
       }
+      // #adv switches on Advanced mode (#model-adv also opens the Model tab)
+      if (hash === '#adv' || hash === '#model-adv') {
+        store.dispatch(setAdvanced(true));
+        if (hash === '#model-adv') setActiveTab(AppTab.MODEL);
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        return;
+      }
       if (!isShareHash(hash)) return;
       const { payload, adjusted } = decodeShareHash(hash);
       if (payload) {
         store.dispatch(shareLoadAction(payload));
+        if (payload.advanced) store.dispatch(setAdvanced(true));
         setActiveTab(payload.tab as AppTab);
         setShareNotice({
           ok: true,
@@ -173,6 +183,15 @@ function App() {
                 <li>Presets change the model parameters to mimic conditions such as a long or short APD.</li>
               </ul>
 
+              <h3 className="text-xl font-semibold mb-3">Advanced mode</h3>
+              <p className="mb-4">
+                The Advanced switch in the header adds tools for a master-level course: in the Cell tab a
+                train of S1 pulses and a restitution tool (APD against diastolic interval, with the slope and
+                the effective refractory period), and in the Model tab the gate as a two-state channel, a
+                comparison with Hodgkin–Huxley, which measurement tells you which parameter, and how the
+                app's quantities translate to openCARP. With the switch off, the app is unchanged.
+              </p>
+
               <h3 className="text-xl font-semibold mb-3">Units and limitations</h3>
               <ul className="list-disc pl-6 mb-4">
                 <li>Time is in ms. Voltage is normalized from 0 (rest) to 1 (peak). Space is in grid cells.</li>
@@ -261,6 +280,9 @@ function App() {
               >
                 About
               </button>
+              <div className="flex items-center pl-2 border-l border-white/40">
+                <AdvancedToggle />
+              </div>
             </nav>
           </div>
         </header>

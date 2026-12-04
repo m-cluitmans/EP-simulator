@@ -1,4 +1,7 @@
 import React, { useState } from 'react';
+import { useSelector } from 'react-redux';
+import { RootState } from '../../store';
+import ModelAdvanced from './ModelAdvanced';
 import ModelEquations from './ModelEquations';
 import MembraneSchematic from './MembraneSchematic';
 import TermByTermPlot from './TermByTermPlot';
@@ -48,6 +51,7 @@ const Stencil: React.FC = () => {
  */
 const ModelModule: React.FC = () => {
   const [focus, setFocus] = useState<Focus>(null);
+  const advanced = useSelector((state: RootState) => state.ui.advanced);
   return (
     <div className="p-4 space-y-6">
       <div>
@@ -193,6 +197,8 @@ const ModelModule: React.FC = () => {
           Reference: Mitchell CC, Schaeffer DG. A two-current model for the dynamics of cardiac membrane. Bulletin of Mathematical Biology 2003;65:767–793.
         </p>
       </Card>
+
+      {advanced && <ModelAdvanced />}
     </div>
   );
 };

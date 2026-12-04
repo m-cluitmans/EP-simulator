@@ -15,8 +15,10 @@ import {
   toggleComparison,
   clearComparison,
   setComparisonResults,
-  buildCellRequest
+  buildCellRequest,
+  trainTimeSpan
 } from '../../store/slices/cellSlice';
+import RestitutionPanel from './RestitutionPanel';
 import ActionPotentialPlot from './ActionPotentialPlot';
 import { useCellSimulation, SimulationStatus } from '../../hooks/useSimulation';
 import RunBar from '../common/RunBar';
@@ -58,6 +60,8 @@ const CellModule: React.FC = () => {
   const dispatch = useDispatch();
   const cellState = useSelector((state: RootState) => state.cell);
   const { params, stimulus, results, resultsRequest, comparisonResults, showComparison } = cellState;
+  const advanced = useSelector((state: RootState) => state.ui.advanced);
+  const trainOn = advanced && stimulus.trainEnabled;
 
   const [highlightPhases, setHighlightPhases] = useState(true);
 
@@ -83,7 +87,7 @@ const CellModule: React.FC = () => {
   const metrics = useMemo(() => {
     if (!results || !resultsRequest) return null;
     const beats = classifyCellBeats(results, resultsRequest);
-    const s2Window = resultsRequest.stimulusFn?.s2Enabled ? cellStimulusWindows(resultsRequest)[1] : null;
+    const s2Window = resultsRequest.stimulusFn?.s2Enabled ? cellStimulusWindows(resultsRequest).slice(-1)[0] : null;
     return {
       beats,
       s2: s2Window ? s2Verdict(beats, s2Window.startTime, s2Window.endTime) : null,
@@ -99,7 +103,7 @@ const CellModule: React.FC = () => {
   }, [resultsRequest]);
 
   const runCurrentSimulation = () => {
-    runSimulation(buildCellRequest(cellState));
+    runSimulation(buildCellRequest(cellState, advanced));
   };
 
   const setStim = (update: Partial<typeof stimulus>) => dispatch(updateCellStimulus(update));
@@ -118,6 +122,14 @@ const CellModule: React.FC = () => {
   };
 
   const firstBeat = metrics && metrics.beats.length > 0 ? metrics.beats[0] : null;
+  const s1Settings = useMemo(
+    () => ({ amplitude: stimulus.amplitude, duration: stimulus.duration, start: stimulus.startTime }),
+    [stimulus.amplitude, stimulus.duration, stimulus.startTime]
+  );
+  const s2Settings = useMemo(
+    () => ({ amplitude: stimulus.s2Amplitude, duration: stimulus.s2Duration }),
+    [stimulus.s2Amplitude, stimulus.s2Duration]
+  );
 
   return (
     <div className="p-4">
@@ -188,8 +200,53 @@ const CellModule: React.FC = () => {
                 onChange={handleTimeSpan}
               />
 
+              {/* Advanced: a train of S1 pulses */}
+              {advanced && (
+                <div className="border-t pt-4 mt-4">
+                  <div className="flex items-center mb-3">
+                    <input
+                      id="train-enabled"
+                      type="checkbox"
+                      checked={stimulus.trainEnabled}
+                      onChange={(e) => setStim({ trainEnabled: e.target.checked })}
+                      className="h-4 w-4 text-primary rounded mr-2"
+                    />
+                    <TipLabel tip={stimulusParameterTooltips.train} htmlFor="train-enabled" className="font-medium text-gray-700">
+                      Pace with a train of S1 pulses
+                    </TipLabel>
+                    <span className="text-xs text-primary ml-2">Advanced</span>
+                  </div>
+                  {stimulus.trainEnabled && (
+                    <div className="space-y-4 pl-2 border-l-2 border-primary/30">
+                      <Slider
+                        id="train-bcl"
+                        label="Basic cycle length (BCL)"
+                        value={stimulus.trainBcl}
+                        min={100}
+                        max={1000}
+                        step={5}
+                        unit="ms"
+                        tip={stimulusParameterTooltips.trainBcl}
+                        onChange={(v) => setStim({ trainBcl: v })}
+                      />
+                      <Slider
+                        id="train-beats"
+                        label="Number of S1 pulses"
+                        value={stimulus.trainBeats}
+                        min={2}
+                        max={30}
+                        step={1}
+                        unit=""
+                        onChange={(v) => setStim({ trainBeats: v })}
+                        hint={`The run lasts ${trainTimeSpan(stimulus).toFixed(0)} ms. S2 is off while the train is on: use the restitution tool for S1–S2.`}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* S2 stimulus (optional) */}
-              <div className="border-t pt-4 mt-4">
+              <div className={`border-t pt-4 mt-4 ${trainOn ? 'opacity-50 pointer-events-none' : ''}`} aria-disabled={trainOn}>
                 <div className="flex items-center mb-3">
                   <input
                     id="s2-enabled"
@@ -316,7 +373,7 @@ const CellModule: React.FC = () => {
                 height={400}
                 comparisonData={comparisonResults}
                 showComparison={showComparison}
-                highlightPhases={highlightPhases}
+                highlightPhases={highlightPhases && !resultsRequest?.stimulusFn?.train}
               />
             ) : (
               <div className="flex items-center justify-center h-64 bg-gray-100 rounded">
@@ -364,6 +421,11 @@ const CellModule: React.FC = () => {
                       <th className="pr-6">Beat</th>
                       <th className="pr-6">Activation (ms)</th>
                       <th className="pr-6">APD (ms)</th>
+                      {advanced && (
+                        <th className="pr-6">
+                          <TipLabel tip={cellMeasurementTooltips.di}>DI before (ms)</TipLabel>
+                        </th>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
@@ -374,6 +436,13 @@ const CellModule: React.FC = () => {
                         </td>
                         <td className="pr-6">{b.activation.toFixed(1)}</td>
                         <td className="pr-6">{b.apd === null ? 'not repolarized by the end' : b.apd.toFixed(1)}</td>
+                        {advanced && (
+                          <td className="pr-6">
+                            {i === 0 || metrics.beats[i - 1].apd === null
+                              ? '–'
+                              : (b.activation - metrics.beats[i - 1].activation - (metrics.beats[i - 1].apd as number)).toFixed(1)}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -382,6 +451,14 @@ const CellModule: React.FC = () => {
               {metrics.s2 && <p className="text-sm text-gray-700 mt-3">{metrics.s2}</p>}
               </div>
             </div>
+          )}
+
+          {advanced && (
+            <RestitutionPanel
+              params={{ tau_in: params.tau_in, tau_out: params.tau_out, tau_open: params.tau_open, tau_close: params.tau_close, v_gate: params.v_gate }}
+              s1={s1Settings}
+              s2={s2Settings}
+            />
           )}
 
           {/* Educational Content */}

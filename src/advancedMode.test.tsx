@@ -8,6 +8,7 @@ import App from './App';
 import { store } from './store';
 import { setAdvanced } from './store/slices/uiSlice';
 import { buildCellRequest, updateCellStimulus } from './store/slices/cellSlice';
+import { resetTissueState } from './store/slices/tissueSlice';
 import { decodeShareHash, defaultSettings, encodeShareHash } from './utils/shareLink';
 import { s1Starts } from './models/MitchellSchaefferModel';
 import {
@@ -203,5 +204,38 @@ describe('Advanced mode, Arrhythmia tab: interventions', () => {
     const back = decodeShareHash(encodeShareHash({ tab: 'arrhythmia', settings: { ...settings, interventions }, advanced: true }));
     expect(back.adjusted).toEqual([]);
     expect(back.payload?.tab === 'arrhythmia' && back.payload.settings.interventions).toEqual(interventions);
+  });
+});
+
+describe('Advanced mode: pseudo-ECG', () => {
+  test('Tissue tab: electrode tool and trace only in Advanced mode; QT and the D hint', async () => {
+    render(<App />);
+    fireEvent.click(within(nav()).getByText('Tissue'));
+    expect(screen.queryByRole('button', { name: 'Place electrode' })).toBeNull();
+    act(() => {
+      store.dispatch(setAdvanced(true));
+    });
+    expect(screen.getByRole('button', { name: 'Place electrode' })).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Run Simulation' })[0]);
+    const panel = await screen.findByTestId('pseudo-ecg', {}, { timeout: 90000 });
+    expect(within(panel).getByTestId('ecg-qt').textContent).toMatch(/\d+ ms/);
+    fireEvent.click(within(panel).getByRole('button', { name: 'set D to 2' }));
+    expect(store.getState().tissue.params.diffusionCoefficient).toBe(2);
+    act(() => {
+      store.dispatch(setAdvanced(false));
+    });
+    expect(screen.queryByTestId('pseudo-ecg')).toBeNull();
+    act(() => {
+      store.dispatch(resetTissueState());
+    });
+  });
+
+  test('links carry the electrode', () => {
+    const t = defaultSettings('tissue');
+    const back = decodeShareHash(encodeShareHash({ tab: 'tissue', settings: { ...t, electrode: { row: 10, col: 0, height: 25 } }, advanced: true }));
+    expect(back.payload?.tab === 'tissue' && back.payload.settings.electrode).toEqual({ row: 10, col: 0, height: 25 });
+    const a = defaultSettings('arrhythmia');
+    const back2 = decodeShareHash(encodeShareHash({ tab: 'arrhythmia', settings: { ...a, electrode: { row: 0, col: 50, height: 5 } } }));
+    expect(back2.payload?.tab === 'arrhythmia' && back2.payload.settings.electrode).toEqual({ row: 0, col: 50, height: 5 });
   });
 });

@@ -11,6 +11,7 @@ import {
   setScar,
   setIsthmus,
   setIntervention,
+  setArrhythmiaElectrode,
   setArrhythmiaGradient,
   setArrhythmiaDuration,
   setArrhythmiaResults,
@@ -34,8 +35,11 @@ import { CellApCard } from '../common/CellTracePanel';
 import GridCanvas, { GridCell, GridCircle, GridOutline, gridPixels, rgbScale } from '../common/GridCanvas';
 import {
   MapTool, MapToolOption, MapToolBar, INSPECT_OPTION, activeTool, rectFromDrag, discFromDrag,
-  interventionTool, interventionOfTool
+  interventionTool, interventionOfTool, ELECTRODE_OPTION, ELECTRODE_COLOR
 } from '../common/mapEditing';
+import EcgPanel from '../common/EcgPanel';
+import { pseudoEcg, clampElectrode, dominantPeriod } from '../../models/pseudoEcg';
+import { tissueMeasurementTooltips } from '../../data/tissueEducation';
 import RunBar from '../common/RunBar';
 import ShareLinkButton from '../common/ShareLinkButton';
 import { arrhythmiaShareFromState } from '../../utils/shareLink';
@@ -145,6 +149,7 @@ const ArrhythmiaModule: React.FC = () => {
     scar,
     isthmus,
     interventions,
+    electrode,
     repolarizationGradient: gradient,
     simulationDuration,
     results,
@@ -223,7 +228,8 @@ const ArrhythmiaModule: React.FC = () => {
       tool: interventionTool(i),
       label: `Draw area ${INTERVENTION_SYMBOL[iv.kind]}${i + 1}`,
       hint: `Drag to draw the area of intervention ${i + 1}; a click moves it to that cell.`
-    }))
+    })),
+    ...(advanced ? [ELECTRODE_OPTION] : [])
   ];
   const tool = activeTool(chosenTool, toolOptions);
   const toolHint = toolOptions.find((o) => o.tool === tool)?.hint;
@@ -232,6 +238,8 @@ const ArrhythmiaModule: React.FC = () => {
       dispatch(updateS1S2Protocol({ s2Location: rectFromDrag(start, current, s1s2Protocol.s2Location, tissueParams.rows, tissueParams.cols) }));
     } else if (tool === 'placeCircle') {
       dispatch(setScar(discFromDrag(start, current, scar.radius, SCAR_RADIUS.min, SCAR_RADIUS.max)));
+    } else if (tool === 'placeElectrode') {
+      dispatch(setArrhythmiaElectrode({ row: current.row, col: current.col }));
     } else {
       const index = interventionOfTool(tool);
       if (index !== null) {
@@ -265,6 +273,23 @@ const ArrhythmiaModule: React.FC = () => {
     const same = shown && shown.row === scar.row && shown.col === scar.col && shown.radius === scar.radius;
     return same ? [] : [{ ...scar, color: PLANNED_COLOR, label: 'scar next run' }];
   }, [scarPlanned, shownRequest, scar]);
+
+  // Advanced: the pseudo-ECG electrode on the map, its trace for the run shown and, during
+  // reentry, the trace's dominant period (compared with the cycle length of the activations)
+  const electrodeCircles = useMemo<GridCircle[]>(() => {
+    if (!advanced) return [];
+    const e = clampElectrode(electrode, tissueParams.rows, tissueParams.cols);
+    return [{ row: e.row, col: e.col, radius: 1.5, color: ELECTRODE_COLOR, dashed: false }];
+  }, [advanced, electrode, tissueParams.rows, tissueParams.cols]);
+  const allCircles = useMemo(() => [...plannedCircles, ...electrodeCircles], [plannedCircles, electrodeCircles]);
+  const ecg = useMemo(() => {
+    if (!advanced || !results) return null;
+    const e = clampElectrode(electrode, results.rows, results.cols);
+    const trace = pseudoEcg(results, e);
+    const re = results.reentry;
+    const period = re.detected && re.firstTime !== null ? dominantPeriod(trace, re.firstTime + 200) : null;
+    return { e, trace, period };
+  }, [advanced, results, electrode]);
 
   // Before the first run: the tissue with the fibrosis, S1 and S2 of the current settings
   const preview = useMemo(() => {
@@ -712,11 +737,34 @@ const ArrhythmiaModule: React.FC = () => {
                   selectedCell={selectedCell}
                   onCellClick={(row, col) => setSelectedCell({ row, col })}
                   extraOutlines={plannedOutlines}
-                  circles={plannedCircles}
+                  circles={allCircles}
                   onDrag={onDrag}
                   idleHint={toolHint}
                   onHoverCell={setHoverCell}
                 />
+                {ecg && (
+                  <EcgPanel
+                    idPrefix="arr"
+                    ecg={ecg.trace}
+                    electrode={ecg.e}
+                    frameIndex={currentTimeIndex}
+                    onSeek={(k) => {
+                      setIsAnimating(false);
+                      dispatch(setCurrentArrhythmiaTimeIndex(k));
+                    }}
+                    onHeight={(h) => dispatch(setArrhythmiaElectrode({ height: h }))}
+                    tip={tissueMeasurementTooltips.pseudoEcg}
+                  >
+                    {results.reentryDetected && (
+                      <p data-testid="ecg-period">
+                        Dominant period of the trace from 200 ms after the first re-excitation:{' '}
+                        {ecg.period !== null ? `${ecg.period.toFixed(0)} ms` : 'too little reentry to measure'}
+                        {waveInfo?.cycle ? ` (reentry cycle length from the activations: ${waveInfo.cycle.median.toFixed(0)} ms)` : ''}.
+                        {' '}A regular trace with one period is what a monomorphic ventricular tachycardia looks like.
+                      </p>
+                    )}
+                  </EcgPanel>
+                )}
               </div>
             ) : (
               <div className="flex flex-col items-center">
@@ -726,6 +774,7 @@ const ArrhythmiaModule: React.FC = () => {
                   size={500}
                   pixels={preview.pixels}
                   outlines={preview.outlines}
+                  circles={electrodeCircles}
                   describeCell={(row, col) => `Row ${row}, column ${col}`}
                   onDrag={onDrag}
                   idleHint={tool === 'inspect' ? 'Press Run Simulation to see the tissue activity.' : `${toolHint} Then press Run Simulation.`}

@@ -9,6 +9,7 @@ import {
   DEFAULT_TISSUE_DURATION,
   DEFAULT_S2_SIZE
 } from '../../models/TissueModel';
+import { DEFAULT_ELECTRODE, Electrode } from '../../models/pseudoEcg';
 
 // Type for visualization mode selection
 export enum VisualizationMode {
@@ -61,6 +62,8 @@ interface TissueState {
   conductionObstacle: boolean;
   obstacle: ObstacleSettings;
   repolarizationGradient: RepolarizationGradientSettings;
+  /** Pseudo-ECG electrode (Advanced mode; display only, not part of the simulation). */
+  electrode: Electrode;
 }
 
 export const DEFAULT_TISSUE_STIMULUS: TissueStimulusSettings = {
@@ -89,6 +92,7 @@ export interface TissueSettingsPayload {
   conductionObstacle: boolean;
   obstacle: ObstacleSettings;
   repolarizationGradient: RepolarizationGradientSettings;
+  electrode: Electrode;
 }
 
 const initialState: TissueState = {
@@ -104,6 +108,7 @@ const initialState: TissueState = {
   conductionObstacle: false,
   obstacle: DEFAULT_OBSTACLE,
   repolarizationGradient: DEFAULT_TISSUE_GRADIENT,
+  electrode: DEFAULT_ELECTRODE,
 };
 
 export type { TissueState };
@@ -201,6 +206,10 @@ export const tissueSlice = createSlice({
       state.repolarizationGradient = { ...state.repolarizationGradient, ...action.payload };
     },
 
+    setTissueElectrode: (state, action: PayloadAction<Partial<Electrode>>) => {
+      state.electrode = { ...state.electrode, ...action.payload };
+    },
+
     resetTissueState: () => initialState,
 
     /** Replace all settings at once (share link). */
@@ -212,6 +221,7 @@ export const tissueSlice = createSlice({
       state.conductionObstacle = p.conductionObstacle;
       state.obstacle = { ...p.obstacle };
       state.repolarizationGradient = { ...p.repolarizationGradient };
+      state.electrode = { ...(p.electrode ?? DEFAULT_ELECTRODE) };
     },
   },
 });
@@ -229,6 +239,7 @@ export const {
   setObstacle,
   toggleRepolarizationGradient,
   setRepolarizationGradient,
+  setTissueElectrode,
   resetTissueState,
   loadTissueSettings,
 } = tissueSlice.actions;

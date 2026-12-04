@@ -4,6 +4,7 @@ import {
   ArrhythmiaResults, ArrhythmiaSimulationParams, CircleRegion, Intervention, InterventionKind, IsthmusRegion, Rect,
   MAX_INTERVENTIONS, isthmusEdgeRadius
 } from '../../models/ArrhythmiaModel';
+import { DEFAULT_ELECTRODE, Electrode } from '../../models/pseudoEcg';
 
 // S1-S2 protocol parameters (times in ms, locations in cells: top-left corner + size)
 export interface S1S2Protocol {
@@ -101,6 +102,8 @@ interface ArrhythmiaState {
   repolarizationGradient: ArrhythmiaGradientSettings;
   /** Interventions during the run (Advanced mode only; ignored in basic mode). */
   interventions: InterventionSettings[];
+  /** Pseudo-ECG electrode (Advanced mode; display only, kept when a type is chosen). */
+  electrode: Electrode;
   /** Seed of the fibrosis pattern generator (same seed + settings = same pattern). */
   fibrosisSeed: number;
   simulationDuration: number;
@@ -141,6 +144,7 @@ export interface ArrhythmiaSettingsPayload {
   repolarizationGradient: ArrhythmiaGradientSettings;
   simulationDuration: number;
   interventions: InterventionSettings[];
+  electrode: Electrode;
 }
 
 export const initialS1S2Protocol: S1S2Protocol = {
@@ -165,6 +169,7 @@ const initialState: ArrhythmiaState = {
   isthmus: DEFAULT_ISTHMUS,
   repolarizationGradient: DEFAULT_ARRHYTHMIA_GRADIENT,
   interventions: defaultInterventions(),
+  electrode: DEFAULT_ELECTRODE,
   fibrosisSeed: DEFAULT_FIBROSIS_SEED,
   simulationDuration: DEFAULT_ARRHYTHMIA_DURATION,
   results: null,
@@ -317,6 +322,10 @@ export const arrhythmiaSlice = createSlice({
       state.interventions[index] = next;
     },
 
+    setArrhythmiaElectrode: (state, action: PayloadAction<Partial<Electrode>>) => {
+      state.electrode = { ...state.electrode, ...action.payload };
+    },
+
     setArrhythmiaGradient: (state, action: PayloadAction<Partial<ArrhythmiaGradientSettings>>) => {
       state.repolarizationGradient = { ...state.repolarizationGradient, ...action.payload };
     },
@@ -354,6 +363,7 @@ export const arrhythmiaSlice = createSlice({
       state.repolarizationGradient = { ...p.repolarizationGradient };
       state.simulationDuration = p.simulationDuration;
       state.interventions = (p.interventions ?? defaultInterventions()).map((iv) => ({ ...iv, region: { ...iv.region } }));
+      state.electrode = { ...(p.electrode ?? DEFAULT_ELECTRODE) };
     },
   },
 });
@@ -368,6 +378,7 @@ export const {
   setScar,
   setIsthmus,
   setIntervention,
+  setArrhythmiaElectrode,
   setArrhythmiaGradient,
   setArrhythmiaDuration,
   setArrhythmiaResults,

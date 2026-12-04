@@ -21,6 +21,7 @@ import {
   setRepolarizationGradient,
   toggleConductionObstacle,
   setObstacle,
+  setTissueElectrode,
   resetTissueState,
   buildTissueRequest,
   VisualizationMode,
@@ -30,9 +31,12 @@ import { useTissueSimulation, SimulationStatus } from '../../hooks/useSimulation
 import { useFramePlayer } from '../../hooks/useFramePlayer';
 import TissueVisualization from './TissueVisualization';
 import { CellApCard } from '../common/CellTracePanel';
+import EcgPanel from '../common/EcgPanel';
+import { pseudoEcg, clampElectrode, ecgExtent } from '../../models/pseudoEcg';
 import GridCanvas, { GridCell, GridCircle, GridOutline, gridPixels, rgbScale } from '../common/GridCanvas';
 import {
-  MapTool, MapToolOption, MapToolBar, INSPECT_OPTION, activeTool, squareFromDrag, discFromDrag
+  MapTool, MapToolOption, MapToolBar, INSPECT_OPTION, activeTool, squareFromDrag, discFromDrag,
+  ELECTRODE_OPTION, ELECTRODE_COLOR
 } from '../common/mapEditing';
 import RunBar from '../common/RunBar';
 import ShareLinkButton from '../common/ShareLinkButton';
@@ -81,7 +85,8 @@ const TissueModule: React.FC = () => {
     stimulus,
     conductionObstacle,
     obstacle,
-    repolarizationGradient: gradient
+    repolarizationGradient: gradient,
+    electrode
   } = tissueState;
 
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
@@ -159,7 +164,8 @@ const TissueModule: React.FC = () => {
     ...(s1s2 ? [{ tool: 'drawS2' as MapTool, label: 'Draw S2', hint: 'Drag to draw the S2 square; a click moves S2 to that cell.' }] : []),
     ...(conductionObstacle
       ? [{ tool: 'placeCircle' as MapTool, label: 'Place obstacle', hint: 'Drag from the centre outwards to place the obstacle; a click moves it.' }]
-      : [])
+      : []),
+    ...(advanced ? [ELECTRODE_OPTION] : [])
   ];
   const tool = activeTool(chosenTool, toolOptions);
   const toolHint = toolOptions.find((o) => o.tool === tool)?.hint;
@@ -170,6 +176,8 @@ const TissueModule: React.FC = () => {
       dispatch(updateTissueStimulus({ s2Row: sq.row, s2Col: sq.col, s2Size: sq.size }));
     } else if (tool === 'placeCircle') {
       dispatch(setObstacle(discFromDrag(start, current, obstacle.radius, OBSTACLE_RADIUS.min, OBSTACLE_RADIUS.max)));
+    } else if (tool === 'placeElectrode') {
+      dispatch(setTissueElectrode({ row: current.row, col: current.col }));
     }
   };
   const onDrag = tool === 'inspect' ? undefined : handleDrag;
@@ -200,6 +208,20 @@ const TissueModule: React.FC = () => {
     const same = shownRequest.hasObstacle && c && c.row === obstacle.row && c.col === obstacle.col && shownRequest.obstacleRadius === obstacle.radius;
     return same ? [] : [{ ...obstacle, color: PLANNED_COLOR, label: 'obstacle next run' }];
   }, [conductionObstacle, obstacle, shownRequest]);
+
+  // Advanced: the pseudo-ECG electrode on the map, and its trace for the run shown
+  const electrodeCircles = useMemo<GridCircle[]>(() => {
+    if (!advanced) return [];
+    const e = clampElectrode(electrode, results ? results.rows : params.rows, results ? results.cols : params.cols);
+    return [{ row: e.row, col: e.col, radius: 1.5, color: ELECTRODE_COLOR, dashed: false }];
+  }, [advanced, electrode, results, params.rows, params.cols]);
+  const allCircles = useMemo(() => [...circles, ...electrodeCircles], [circles, electrodeCircles]);
+  const ecg = useMemo(() => {
+    if (!advanced || !results) return null;
+    const e = clampElectrode(electrode, results.rows, results.cols);
+    const trace = pseudoEcg(results, e);
+    return { e, trace, extent: ecgExtent(trace) };
+  }, [advanced, results, electrode]);
 
   // Before the first run: an empty tissue with the obstacle, S1 and S2 of the current settings,
   // so they can be placed straight away
@@ -656,7 +678,7 @@ const TissueModule: React.FC = () => {
                 selectedCell={selectedCell}
                 onCellClick={(row, col) => setSelectedCell({ row, col })}
                 outlines={outlines}
-                circles={circles}
+                circles={allCircles}
                 onDrag={onDrag}
                 idleHint={toolHint}
                 onHoverCell={setHoverCell}
@@ -669,11 +691,48 @@ const TissueModule: React.FC = () => {
                   size={500}
                   pixels={preview.pixels}
                   outlines={preview.outlines}
+                  circles={electrodeCircles}
                   describeCell={(row, col) => `Row ${row}, column ${col}`}
                   onDrag={onDrag}
                   idleHint={tool === 'inspect' ? 'Press Run Simulation to see tissue activity.' : `${toolHint} Then press Run Simulation.`}
                 />
               </div>
+            )}
+            {ecg && shownRequest && (
+              <EcgPanel
+                idPrefix="tissue"
+                ecg={ecg.trace}
+                electrode={ecg.e}
+                frameIndex={currentTimeIndex}
+                onSeek={(k) => {
+                  setIsAnimating(false);
+                  dispatch(setVisualizationMode(VisualizationMode.VOLTAGE));
+                  dispatch(setCurrentTimeIndex(k));
+                }}
+                onHeight={(h) => dispatch(setTissueElectrode({ height: h }))}
+                tip={tissueMeasurementTooltips.pseudoEcg}
+              >
+                {shownRequest.stimulusType !== 's1s2' && (
+                  <p data-testid="ecg-qt">
+                    QT (start of the QRS to the end of T, where the trace returns to within 5 % of its largest value):{' '}
+                    {ecg.extent ? `${(ecg.extent.end - ecg.extent.onset).toFixed(0)} ms` : 'the trace has not returned to baseline by the end of the run'}
+                  </p>
+                )}
+                {(shownRequest.params?.diffusionCoefficient ?? 0.1) < 1 && (
+                  <p className="text-xs text-gray-600">
+                    At D {(shownRequest.params?.diffusionCoefficient ?? 0.1).toString()} a wave needs longer to cross the sheet than one
+                    action potential lasts, so QRS and T overlap. For ECG-like proportions (QRS much shorter than the APD, a flat ST
+                    segment) use D 2:{' '}
+                    <button
+                      className="underline text-blue-700"
+                      onClick={() => dispatch(updateTissueParameters({ diffusionCoefficient: 2 }))}
+                    >
+                      set D to 2
+                    </button>{' '}
+                    and run again.
+                  </p>
+                )}
+              </EcgPanel>
             )}
             </div>
           </div>

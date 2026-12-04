@@ -252,7 +252,37 @@ discrete behaviour above it may not, at the default τ_in; measure before writin
   cover". The timing dependence at τ_close 150 is itself a point (whether the lengthened wavelength
   still fits depends on where the wave is).
 
-Next: item 5 (pseudo-ECG), then the test week.
+Item 4 committed as f3cb642.
+
+### 4 Dec 2026: item 5 is built
+
+- **Pseudo-ECG** under the map in the Tissue and Arrhythmia tabs (Advanced only): one electrode,
+  φ = −Σ ∇v · ∇(1/r) over the faces between conducting cells (faces next to non-conducting cells add
+  nothing, as in the solver), post-hoc from the saved frames (5 ms is enough). Sign as in a clinical
+  lead: a front moving towards the electrode is upward. *Place electrode* on the map (any cell),
+  height slider 2–40 cells, default above the middle of the right edge, 10 cells up. A red line marks
+  the current frame; clicking the trace jumps there. Share links carry the electrode.
+- Readouts: QT in the Tissue tab (single planar beat; start of the QRS to the end of T, 5 % of the
+  maximum); during reentry the trace's dominant period next to the cycle length from the activations.
+- 137 tests pass (8 new) and the production build compiles.
+
+**Measured (4 Dec, planar wave from the left, electrode above the right edge, 10 cells up):**
+
+- **At the default D 0.1 the trace is not ECG-like:** the wave needs 320 ms to cross the sheet, longer
+  than the APD (164 ms), so QRS and T overlap. **At D 2 (the slider's maximum)** activation takes
+  65 ms: positive QRS, flat ST, T wave. The Tissue tab says this and offers "set D to 2".
+- D 2: **QT 225 ms (Normal), 345 (Long APD), 155 (Short APD)**, i.e. last activation + APD.
+- Electrode at the left edge (wave moving away): negative QRS, positive T.
+- **T polarity:** with the same APD everywhere the T wave is opposite to the QRS (−0.35 of the QRS).
+  It turns upright only when the cells near the electrode repolarize first by more than the
+  activation delay: τ_close left → right 120 → 50 gives +0.33, 150 → 50 +0.47, but 100 → 60 only
+  +0.03. The default gradient (60 → 100) makes T more negative (−0.49). This is the lesson for goal 8
+  (why the human T wave is upright), with real numbers for the handout.
+- **Reentry** (default preset): the dominant period of the trace is 165–180 ms at four electrode
+  positions, against a cycle length of 168 ms (within 10 %): a monomorphic VT-like trace.
+
+Next: item 6 (a week of testing with a teacher). Before that: measure the too-small-S2 task (goal 5),
+and check MitchellSchaeffer in the course's openCARP version for the OpenCARP box.
 
 ## Bridge to OpenCARP
 

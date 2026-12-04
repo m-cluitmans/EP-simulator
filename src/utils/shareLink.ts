@@ -42,6 +42,7 @@ import {
   loadArrhythmiaSettings
 } from '../store/slices/arrhythmiaSlice';
 import { CircleRegion, InterventionKind, MAX_INTERVENTIONS } from '../models/ArrhythmiaModel';
+import { DEFAULT_ELECTRODE, ELECTRODE_HEIGHT, Electrode, clampElectrode } from '../models/pseudoEcg';
 
 export const SHARE_VERSION = 1;
 export const SHARE_HASH_PREFIX = '#s=';
@@ -64,6 +65,8 @@ export interface TissueShare {
   conductionObstacle: boolean;
   obstacle: ObstacleSettings;
   repolarizationGradient: RepolarizationGradientSettings;
+  /** Pseudo-ECG electrode (Advanced mode). */
+  electrode: Electrode;
 }
 
 /** The Arrhythmia tab settings a link carries (the grid is fixed at 100 x 100 there). */
@@ -80,6 +83,8 @@ export interface ArrhythmiaShare {
   simulationDuration: number;
   /** Always MAX_INTERVENTIONS slots (Advanced mode uses them). */
   interventions: InterventionSettings[];
+  /** Pseudo-ECG electrode (Advanced mode). */
+  electrode: Electrode;
 }
 
 /** `advanced`: the link also switches on Advanced mode (field `a`, written only when true). */
@@ -161,6 +166,9 @@ const TISSUE_FIELDS: FieldSpec[] = [
   bool('g', ['repolarizationGradient', 'enabled']),
   num('gl', ['repolarizationGradient', 'left'], 20, 200),
   num('gr', ['repolarizationGradient', 'right'], 20, 200),
+  int('er', ['electrode', 'row'], 0, (s) => s.params.rows - 1),
+  int('ec', ['electrode', 'col'], 0, (s) => s.params.cols - 1),
+  num('eh', ['electrode', 'height'], ELECTRODE_HEIGHT.min, ELECTRODE_HEIGHT.max),
 ];
 
 const ARR_ROWS = DEFAULT_TISSUE_PARAMS.rows;
@@ -214,6 +222,9 @@ const ARRHYTHMIA_FIELDS: FieldSpec[] = [
   num('gl', ['repolarizationGradient', 'left'], 20, 200),
   num('gr', ['repolarizationGradient', 'right'], 20, 200),
   num('dur', ['simulationDuration'], 500, 3000),
+  int('er', ['electrode', 'row'], 0, ARR_ROWS - 1),
+  int('ec', ['electrode', 'col'], 0, ARR_COLS - 1),
+  num('eh', ['electrode', 'height'], ELECTRODE_HEIGHT.min, ELECTRODE_HEIGHT.max),
   ...Array.from({ length: MAX_INTERVENTIONS }, (_, i) => interventionFields(i)).flat(),
 ];
 
@@ -250,6 +261,7 @@ export function defaultSettings(tab: ShareTab): CellShare | TissueShare | Arrhyt
         conductionObstacle: false,
         obstacle: { ...DEFAULT_OBSTACLE },
         repolarizationGradient: { ...DEFAULT_TISSUE_GRADIENT },
+        electrode: { ...DEFAULT_ELECTRODE },
       };
     case 'arrhythmia':
       // The Reentry preset: the usual reason to share an Arrhythmia setup
@@ -272,6 +284,7 @@ export function defaultSettings(tab: ShareTab): CellShare | TissueShare | Arrhyt
           ...DEFAULT_INTERVENTION,
           region: { ...DEFAULT_INTERVENTION.region },
         })),
+        electrode: { ...DEFAULT_ELECTRODE },
       };
   }
 }
@@ -293,6 +306,8 @@ export function tissueShareFromState(s: TissueState): TissueShare {
     conductionObstacle: s.conductionObstacle,
     obstacle: { ...s.obstacle },
     repolarizationGradient: { ...s.repolarizationGradient },
+    // As shown: inside the grid (the default column 99 is outside a smaller grid)
+    electrode: clampElectrode(s.electrode, s.params.rows, s.params.cols),
   };
 }
 
@@ -309,6 +324,7 @@ export function arrhythmiaShareFromState(s: ArrhythmiaState): ArrhythmiaShare {
     repolarizationGradient: { ...s.repolarizationGradient },
     simulationDuration: s.simulationDuration,
     interventions: s.interventions.map((iv) => ({ ...iv, region: { ...iv.region } })),
+    electrode: { ...s.electrode },
   };
 }
 

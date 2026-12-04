@@ -10,6 +10,10 @@ import { setAdvanced } from './store/slices/uiSlice';
 import { buildCellRequest, updateCellStimulus } from './store/slices/cellSlice';
 import { decodeShareHash, defaultSettings, encodeShareHash } from './utils/shareLink';
 import { s1Starts } from './models/MitchellSchaefferModel';
+import {
+  ArrhythmiaType, FibrosisPattern, buildArrhythmiaRequest, setArrhythmiaType, setIsthmus
+} from './store/slices/arrhythmiaSlice';
+import { isthmusEdgeRadius } from './models/ArrhythmiaModel';
 
 jest.setTimeout(120000);
 
@@ -104,4 +108,46 @@ test('the restitution tool runs a sweep in the page: ERP 200 ms for the Normal C
   // With the stimulus responses the curve is steeper than 1
   fireEvent.click(screen.getByLabelText(/Include the stimulus responses/));
   expect(screen.getByText(/^DI 4\d ms$/)).toBeInTheDocument();
+});
+
+describe('Advanced mode, Arrhythmia tab: the isthmus', () => {
+  test('the Isthmus type and pattern appear only in Advanced mode', () => {
+    render(<App />);
+    fireEvent.click(within(nav()).getByText('Arrhythmia'));
+    expect(screen.queryByText('Isthmus (Advanced)')).toBeNull();
+    expect(screen.queryByText('Two scars, isthmus')).toBeNull();
+    act(() => {
+      store.dispatch(setAdvanced(true));
+    });
+    fireEvent.click(screen.getByText('Isthmus (Advanced)'));
+    const s = store.getState().arrhythmia;
+    expect(s.selectedArrhythmiaType).toBe(ArrhythmiaType.ISTHMUS);
+    expect(s.tissueParams.tau_in).toBe(0.8);
+    expect(s.fibrosisPattern).toBe(FibrosisPattern.ISTHMUS);
+    expect(screen.getByText('Two scars, isthmus')).toBeInTheDocument();
+    const req = buildArrhythmiaRequest(s);
+    expect(req.isthmus).toEqual({ gap: 4, col: 50, radius: 24 });
+    expect(req.s2Amplitude).toBe(0);
+    // Narrowing the gap keeps the scars at the edges
+    act(() => {
+      store.dispatch(setIsthmus({ gap: 2 }));
+    });
+    expect(store.getState().arrhythmia.isthmus.radius).toBe(isthmusEdgeRadius(100, 2));
+    act(() => {
+      store.dispatch(setArrhythmiaType(ArrhythmiaType.REENTRY));
+    });
+  });
+
+  test('links carry the isthmus', () => {
+    const settings = defaultSettings('arrhythmia');
+    const withIsthmus = {
+      ...settings,
+      selectedArrhythmiaType: ArrhythmiaType.ISTHMUS,
+      fibrosisPattern: FibrosisPattern.ISTHMUS,
+      isthmus: { gap: 3, col: 40, radius: 30, toEdges: false },
+    };
+    const back = decodeShareHash(encodeShareHash({ tab: 'arrhythmia', settings: withIsthmus, advanced: true })).payload;
+    expect(back?.tab === 'arrhythmia' && back.settings.isthmus).toEqual({ gap: 3, col: 40, radius: 30, toEdges: false });
+    expect(back?.tab === 'arrhythmia' && back.settings.fibrosisPattern).toBe(FibrosisPattern.ISTHMUS);
+  });
 });

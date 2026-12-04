@@ -1,6 +1,8 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { TissueParams, DEFAULT_TISSUE_PARAMS } from '../../models/TissueModel';
-import { ArrhythmiaResults, ArrhythmiaSimulationParams, CircleRegion, Rect } from '../../models/ArrhythmiaModel';
+import {
+  ArrhythmiaResults, ArrhythmiaSimulationParams, CircleRegion, IsthmusRegion, Rect, isthmusEdgeRadius
+} from '../../models/ArrhythmiaModel';
 
 // S1-S2 protocol parameters (times in ms, locations in cells: top-left corner + size)
 export interface S1S2Protocol {
@@ -19,6 +21,8 @@ export enum ArrhythmiaType {
   NORMAL = 'normal',
   REENTRY = 'reentry',
   FIBROSIS = 'fibrosis',
+  /** Advanced mode only: two scars with a narrow gap, at reduced excitability (source-sink block). */
+  ISTHMUS = 'isthmus',
 }
 
 // Fibrosis pattern types
@@ -28,6 +32,12 @@ export enum FibrosisPattern {
   COMPACT = 'compact',
   PATCHY = 'patchy',
   CIRCULAR = 'circular', // one solid circular scar (centre + radius)
+  ISTHMUS = 'isthmus', // two circular scars with a gap between them (Advanced mode)
+}
+
+/** Isthmus geometry; with `toEdges` the scar radius follows the gap so both scars reach the edges. */
+export interface IsthmusSettings extends IsthmusRegion {
+  toEdges: boolean;
 }
 
 /** tau_close varies linearly from the left to the right column. */
@@ -46,6 +56,7 @@ interface ArrhythmiaState {
   fibrosisDensity: number;
   /** Centre and radius of the circular scar. */
   scar: CircleRegion;
+  isthmus: IsthmusSettings;
   repolarizationGradient: ArrhythmiaGradientSettings;
   /** Seed of the fibrosis pattern generator (same seed + settings = same pattern). */
   fibrosisSeed: number;
@@ -66,6 +77,12 @@ export const ARRHYTHMIA_S1_START = 1.0;
 /** Frames are saved every 5 ms. */
 export const ARRHYTHMIA_SAVE_INTERVAL = 5;
 export const DEFAULT_SCAR: CircleRegion = { row: 50, col: 50, radius: 12 };
+/** Isthmus preset: a 4-cell gap conducts at tau_in 0.8, a 2-cell gap blocks at the exit. */
+export const DEFAULT_ISTHMUS: IsthmusSettings = { gap: 4, col: 50, radius: isthmusEdgeRadius(100, 4), toEdges: true };
+/** tau_in of the Isthmus preset: excitability low enough for source-sink block at narrow gaps. */
+export const ISTHMUS_TAU_IN = 0.8;
+/** The slow wave of the Isthmus preset needs about 1000 ms to cross the tissue. */
+export const ISTHMUS_DURATION = 1300;
 export const DEFAULT_ARRHYTHMIA_GRADIENT: ArrhythmiaGradientSettings = { enabled: false, left: 60, right: 100 };
 
 /** Arrhythmia tab settings loaded from a share link (see utils/shareLink.ts). Results are kept. */
@@ -77,6 +94,7 @@ export interface ArrhythmiaSettingsPayload {
   fibrosisDensity: number;
   fibrosisSeed: number;
   scar: CircleRegion;
+  isthmus: IsthmusSettings;
   repolarizationGradient: ArrhythmiaGradientSettings;
   simulationDuration: number;
 }
@@ -100,6 +118,7 @@ const initialState: ArrhythmiaState = {
   fibrosisPattern: FibrosisPattern.NONE,
   fibrosisDensity: 0.0,
   scar: DEFAULT_SCAR,
+  isthmus: DEFAULT_ISTHMUS,
   repolarizationGradient: DEFAULT_ARRHYTHMIA_GRADIENT,
   fibrosisSeed: DEFAULT_FIBROSIS_SEED,
   simulationDuration: DEFAULT_ARRHYTHMIA_DURATION,
@@ -132,6 +151,7 @@ export function buildArrhythmiaRequest(state: ArrhythmiaState): ArrhythmiaSimula
     fibrosisDensity: state.fibrosisDensity,
     fibrosisSeed: state.fibrosisSeed,
     scar: state.scar,
+    isthmus: { gap: state.isthmus.gap, col: state.isthmus.col, radius: state.isthmus.radius },
     repolarizationGradient: g.enabled ? { left: g.left, right: g.right } : null,
     simulationDuration: state.simulationDuration,
     saveInterval: ARRHYTHMIA_SAVE_INTERVAL,
@@ -157,6 +177,7 @@ export const arrhythmiaSlice = createSlice({
       state.simulationDuration = DEFAULT_ARRHYTHMIA_DURATION;
       state.repolarizationGradient = DEFAULT_ARRHYTHMIA_GRADIENT;
       state.scar = DEFAULT_SCAR;
+      state.isthmus = DEFAULT_ISTHMUS;
       state.fibrosisSeed = DEFAULT_FIBROSIS_SEED;
 
       switch (action.payload) {
@@ -179,6 +200,15 @@ export const arrhythmiaSlice = createSlice({
           state.s1s2Protocol = { ...initialS1S2Protocol };
           state.fibrosisPattern = FibrosisPattern.PATCHY;
           state.fibrosisDensity = 0.2;
+          break;
+
+        case ArrhythmiaType.ISTHMUS:
+          // S1 only through a 4-cell isthmus at reduced excitability; narrow it to see exit block
+          state.tissueParams = { ...DEFAULT_TISSUE_PARAMS, tau_in: ISTHMUS_TAU_IN };
+          state.s1s2Protocol = { ...initialS1S2Protocol, s2Amplitude: 0.0 };
+          state.fibrosisPattern = FibrosisPattern.ISTHMUS;
+          state.fibrosisDensity = 0.0;
+          state.simulationDuration = ISTHMUS_DURATION;
           break;
       }
     },
@@ -203,6 +233,13 @@ export const arrhythmiaSlice = createSlice({
 
     setScar: (state, action: PayloadAction<Partial<CircleRegion>>) => {
       state.scar = { ...state.scar, ...action.payload };
+    },
+
+    setIsthmus: (state, action: PayloadAction<Partial<IsthmusSettings>>) => {
+      const next = { ...state.isthmus, ...action.payload };
+      next.gap = Math.max(1, Math.min(20, Math.round(next.gap)));
+      if (next.toEdges) next.radius = isthmusEdgeRadius(state.tissueParams.rows, next.gap);
+      state.isthmus = next;
     },
 
     setArrhythmiaGradient: (state, action: PayloadAction<Partial<ArrhythmiaGradientSettings>>) => {
@@ -238,6 +275,7 @@ export const arrhythmiaSlice = createSlice({
       state.fibrosisDensity = p.fibrosisDensity;
       state.fibrosisSeed = p.fibrosisSeed;
       state.scar = { ...p.scar };
+      state.isthmus = { ...p.isthmus };
       state.repolarizationGradient = { ...p.repolarizationGradient };
       state.simulationDuration = p.simulationDuration;
     },
@@ -252,6 +290,7 @@ export const {
   setFibrosisDensity,
   setFibrosisSeed,
   setScar,
+  setIsthmus,
   setArrhythmiaGradient,
   setArrhythmiaDuration,
   setArrhythmiaResults,

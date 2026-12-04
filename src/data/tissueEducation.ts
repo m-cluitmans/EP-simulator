@@ -57,6 +57,11 @@ export const tissueMeasurementTooltips = {
     content: `Per beat, from activation (v rising through 0.5) to the moment v falls below 0.1 (close to APD90). The same definition is used in the Cell and Arrhythmia tabs.`,
     physiological: 'Comparable to APD90 measured in experiments'
   },
+  wavelengthErp: {
+    title: 'Wavelength with the ERP = conduction velocity × ERP (cells)',
+    content: `The same product, with the effective refractory period (ERP) instead of the APD. The ERP comes from one cell with the same parameters, measured as in the Cell tab: one S1 from rest, then an S2 (both amplitude 1.0 for 1 ms); the ERP is the shortest S1-S2 interval that gives a full action potential. In this model the ERP is longer than the APD: the APD ends at v = 0.1, but the gate h must recover further before a stimulus can fire the cell again. So CV × ERP is longer than CV × APD. Textbooks use both: the APD version is easier to measure, the ERP version is closer to what a returning wave runs into. Neither is exact in tissue: a wavefront excites a cell with the current from its neighbours, not with a 1.0 pulse, and both values are for the first beat from rest (at faster rates both shorten, see restitution).`,
+    physiological: 'Clinically the refractory period is measured with extrastimuli (S1-S2) at the catheter, so wavelength estimates in patients use the ERP.'
+  },
   wavelength: {
     title: 'Wavelength = conduction velocity × APD (cells)',
     content: `The length of tissue that is still excited or refractory behind a wavefront. It is the conduction velocity (a tissue property, set mainly by D) times the APD (a cell property, set mainly by τ_close). A reentry circuit must be longer than the wavelength, or the wave runs into its own refractory tail and dies out. The grid is 100 cells wide, so a wavelength close to or above 100 cells leaves no room for reentry here.`,

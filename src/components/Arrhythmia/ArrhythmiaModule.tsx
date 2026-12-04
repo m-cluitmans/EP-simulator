@@ -9,6 +9,7 @@ import {
   setFibrosisDensity,
   setFibrosisSeed,
   setScar,
+  setIsthmus,
   setArrhythmiaGradient,
   setArrhythmiaDuration,
   setArrhythmiaResults,
@@ -19,9 +20,11 @@ import {
 } from '../../store/slices/arrhythmiaSlice';
 import { useArrhythmiaSimulation, SimulationStatus } from '../../hooks/useSimulation';
 import { useFramePlayer } from '../../hooks/useFramePlayer';
-import { ArrhythmiaResults, Rect, Side, generateFibrosis } from '../../models/ArrhythmiaModel';
+import {
+  ArrhythmiaResults, Rect, Side, generateFibrosis, isthmusPassage, ISTHMUS_EXIT_DISTANCE
+} from '../../models/ArrhythmiaModel';
 import { voltageColorStops } from '../../utils/colorScales';
-import { measureWave, reentryCycleLength } from '../../models/wavelength';
+import { measureWave, reentryCycleLength, erpWavelength } from '../../models/wavelength';
 import ArrhythmiaVisualization from './ArrhythmiaVisualization';
 import S1S2Controls from './S1S2Controls';
 import { CellApCard } from '../common/CellTracePanel';
@@ -49,6 +52,10 @@ const TYPE_INFO: Record<ArrhythmiaType, { label: string; description: string }> 
   [ArrhythmiaType.NORMAL]: { label: 'Normal Propagation', description: 'S1 only: one planar wave crosses the tissue.' },
   [ArrhythmiaType.REENTRY]: { label: 'Reentry', description: 'S1 plus a premature S2 at 400 ms: unidirectional block, then reentry.' },
   [ArrhythmiaType.FIBROSIS]: { label: 'Fibrosis Effects', description: 'The same S1-S2 protocol with 20 % patchy fibrosis.' },
+  [ArrhythmiaType.ISTHMUS]: {
+    label: 'Isthmus (Advanced)',
+    description: 'S1 only, through a 4-cell gap between two scars, at reduced excitability (τ_in 0.8). Narrow the gap to see block at the exit.'
+  },
 };
 
 const PATTERN_LABELS: Record<FibrosisPattern, string> = {
@@ -57,7 +64,11 @@ const PATTERN_LABELS: Record<FibrosisPattern, string> = {
   [FibrosisPattern.PATCHY]: 'Patchy',
   [FibrosisPattern.COMPACT]: 'Compact',
   [FibrosisPattern.CIRCULAR]: 'Circular scar',
+  [FibrosisPattern.ISTHMUS]: 'Two scars, isthmus',
 };
+
+const ADVANCED_TYPES: ArrhythmiaType[] = [ArrhythmiaType.ISTHMUS];
+const ADVANCED_PATTERNS: FibrosisPattern[] = [FibrosisPattern.ISTHMUS];
 
 /** Scar radius range (cells), as on the slider. */
 const SCAR_RADIUS = { min: 2, max: 40 };
@@ -98,9 +109,16 @@ function reentrySummary(r: ArrhythmiaResults, duration: number): string {
   return `Reentry: ${first}; ${turns}; ${end}. ${re.cellCount} cells were re-excited.`;
 }
 
+function isthmusVerdict(p: { centre: number | null; exit: number | null }): string {
+  if (p.centre === null) return 'the wave did not reach the gap';
+  if (p.exit === null) return 'blocked at the exit';
+  return 'conducted';
+}
+
 const ArrhythmiaModule: React.FC = () => {
   const dispatch = useDispatch();
   const arrState = useSelector((state: RootState) => state.arrhythmia);
+  const advanced = useSelector((state: RootState) => state.ui.advanced);
   const {
     tissueParams,
     selectedArrhythmiaType,
@@ -108,6 +126,7 @@ const ArrhythmiaModule: React.FC = () => {
     fibrosisDensity,
     fibrosisSeed,
     scar,
+    isthmus,
     repolarizationGradient: gradient,
     simulationDuration,
     results,
@@ -159,8 +178,13 @@ const ArrhythmiaModule: React.FC = () => {
     const s2On = shownRequest.s2Amplitude > 0 && shownRequest.s2Duration > 0;
     const wave = measureWave(results, s2On ? shownRequest.s2StartTime : Infinity);
     const cycle = results.reentryDetected ? reentryCycleLength(results, results.expectedActivations) : null;
-    return { wave, cycle };
-  }, [results, shownRequest]);
+    // Advanced: the same CV times the ERP of one cell with the run's parameters
+    const erp = advanced ? erpWavelength(wave.cv, shownRequest, shownRequest.repolarizationGradient ?? null) : null;
+    const passage = advanced && shownRequest.fibrosisPattern === FibrosisPattern.ISTHMUS && shownRequest.isthmus
+      ? isthmusPassage(results, shownRequest.isthmus)
+      : null;
+    return { wave, cycle, erp, passage };
+  }, [results, shownRequest, advanced]);
 
   const s2Shown = shownRequest && shownRequest.s2Amplitude > 0 && shownRequest.s2Duration > 0 ? shownRequest.s2Location : null;
   const s2Planned = selectedArrhythmiaType !== ArrhythmiaType.NORMAL && s1s2Protocol.s2Amplitude > 0;
@@ -198,12 +222,12 @@ const ArrhythmiaModule: React.FC = () => {
   // Before the first run: the tissue with the fibrosis, S1 and S2 of the current settings
   const preview = useMemo(() => {
     const { rows, cols } = tissueParams;
-    const mask = generateFibrosis(rows, cols, fibrosisPattern, fibrosisDensity, fibrosisSeed, scar);
+    const mask = generateFibrosis(rows, cols, fibrosisPattern, fibrosisDensity, fibrosisSeed, scar, isthmus);
     const pixels = gridPixels(rows * cols, () => 0, rgbScale(0, 1, voltageColorStops), () => true, mask);
     const list: GridOutline[] = [{ ...s1s2Protocol.s1Location, color: '#1d4ed8', label: 'S1' }];
     if (s2Planned) list.push({ ...s1s2Protocol.s2Location, color: PLANNED_COLOR, label: 'S2', dashed: false });
     return { rows, cols, pixels, outlines: list };
-  }, [tissueParams, fibrosisPattern, fibrosisDensity, fibrosisSeed, scar, s1s2Protocol.s1Location, s1s2Protocol.s2Location, s2Planned]);
+  }, [tissueParams, fibrosisPattern, fibrosisDensity, fibrosisSeed, scar, isthmus, s1s2Protocol.s1Location, s1s2Protocol.s2Location, s2Planned]);
 
   const usesDensity = fibrosisPattern === FibrosisPattern.DIFFUSE || fibrosisPattern === FibrosisPattern.PATCHY || fibrosisPattern === FibrosisPattern.COMPACT;
 
@@ -252,6 +276,26 @@ const ArrhythmiaModule: React.FC = () => {
             </p>
           </div>
         );
+      case ArrhythmiaType.ISTHMUS:
+        return (
+          <div>
+            <h3 className="text-lg font-semibold mb-2">Isthmus: source and sink</h3>
+            <p className="mb-2">
+              A wavefront moves because excited cells pass current to resting neighbours (the source charges the sink).
+              In a narrow channel few cells are excited side by side; where the channel opens up, those few cells must charge
+              many more. If the cells are not excitable enough, the current is too small and the wave stops at the exit,
+              even though it passed the narrowest point.
+            </p>
+            <p className="mb-2">
+              Try it: run the preset (a 4-cell gap conducts), narrow the gap to 2 cells (block at the exit), then lower τ_in
+              back towards 0.3 and see how narrow a gap still conducts. Before each run, predict the result.
+            </p>
+            <p className="text-sm text-gray-600">
+              On this coarse grid the default cell is so excitable that even a 1-cell gap conducts, so the preset uses
+              τ_in 0.8 (less sodium current, as in a border zone).
+            </p>
+          </div>
+        );
       default:
         return (
           <div>
@@ -281,7 +325,7 @@ const ArrhythmiaModule: React.FC = () => {
             <h3 className="text-lg font-semibold mb-2">Arrhythmia type</h3>
             <p className="text-xs text-gray-500 mb-3">Choosing a type loads its default settings.</p>
             <div className="space-y-2">
-              {Object.values(ArrhythmiaType).map((type) => (
+              {Object.values(ArrhythmiaType).filter((t) => advanced || !ADVANCED_TYPES.includes(t)).map((type) => (
                 <button
                   key={type}
                   className={`w-full text-left p-3 rounded-md border transition-colors ${
@@ -309,7 +353,7 @@ const ArrhythmiaModule: React.FC = () => {
                 Fibrosis pattern
               </TipLabel>
               <div className="grid grid-cols-2 gap-2">
-                {Object.values(FibrosisPattern).map((pattern) => (
+                {Object.values(FibrosisPattern).filter((f) => advanced || !ADVANCED_PATTERNS.includes(f)).map((pattern) => (
                   <button
                     key={pattern}
                     className={`px-3 py-2 rounded-md text-sm ${
@@ -399,6 +443,61 @@ const ArrhythmiaModule: React.FC = () => {
                   tip={arrhythmiaParameterTooltips.scarRadius}
                   onChange={(v) => dispatch(setScar({ radius: v }))}
                 />
+              </div>
+            )}
+
+            {fibrosisPattern === FibrosisPattern.ISTHMUS && (
+              <div className="space-y-4 mb-4" aria-label="Isthmus settings">
+                <p className="text-xs text-gray-600">
+                  Two circular scars with an open channel between them. The wave from the left must pass through the gap.
+                  At the default excitability (τ_in 0.3) even a 1-cell gap conducts; source–sink block needs a less excitable
+                  cell (the Isthmus type uses τ_in 0.8).
+                </p>
+                <Slider
+                  id="isthmus-gap"
+                  label="Gap between the scars"
+                  value={isthmus.gap}
+                  min={1}
+                  max={20}
+                  step={1}
+                  unit="cells"
+                  tip={arrhythmiaParameterTooltips.isthmusGap}
+                  onChange={(v) => dispatch(setIsthmus({ gap: v }))}
+                />
+                <Slider
+                  id="isthmus-col"
+                  label="Column of the narrowest point"
+                  value={isthmus.col}
+                  min={10}
+                  max={tissueParams.cols - 10}
+                  step={1}
+                  tip={arrhythmiaParameterTooltips.isthmusGap}
+                  onChange={(v) => dispatch(setIsthmus({ col: v }))}
+                />
+                <div className="flex items-center">
+                  <input
+                    id="isthmus-edges"
+                    type="checkbox"
+                    checked={isthmus.toEdges}
+                    onChange={(e) => dispatch(setIsthmus({ toEdges: e.target.checked }))}
+                    className="h-4 w-4 mr-2"
+                  />
+                  <label htmlFor="isthmus-edges" className="text-sm text-gray-700">Scars reach the top and bottom edges (the only way through is the gap)</label>
+                </div>
+                {!isthmus.toEdges && (
+                  <Slider
+                    id="isthmus-radius"
+                    label="Scar radius"
+                    value={isthmus.radius}
+                    min={2}
+                    max={40}
+                    step={1}
+                    unit="cells"
+                    tip={arrhythmiaParameterTooltips.scarRadius}
+                    onChange={(v) => dispatch(setIsthmus({ radius: v }))}
+                    hint="Smaller scars leave a path around them: the wave can go around as well as through."
+                  />
+                )}
               </div>
             )}
 
@@ -585,8 +684,38 @@ const ArrhythmiaModule: React.FC = () => {
                     </TipLabel>
                     <p className="text-gray-700">
                       {waveInfo.wave.wavelength !== null && waveInfo.wave.cv !== null && waveInfo.wave.meanApd !== null
-                        ? `${waveInfo.wave.cv.toFixed(3)} cells/ms × ${waveInfo.wave.meanApd.toFixed(1)} ms (mean APD of the S1 beat). The tissue is ${results.cols} cells wide.`
+                        ? `${waveInfo.wave.cv.toFixed(3)} cells/ms × ${waveInfo.wave.meanApd.toFixed(1)} ms (mean APD of the S1 beat). The tissue is ${results.cols} cells wide.${shownRequest.fibrosisPattern === FibrosisPattern.ISTHMUS ? ' Here the CV is measured across the isthmus, so it includes the delay in the gap.' : ''}`
                         : 'Could not be measured: the S1 wave did not cross columns 20 to 80 before S2, or no cell completed its S1 beat.'}
+                    </p>
+                    {waveInfo.erp && (
+                      <div className="mt-2 pt-2 border-t border-gray-200" data-testid="erp-wavelength">
+                        <TipLabel tip={arrhythmiaResultTooltips.wavelengthErp} className="font-semibold text-gray-800">
+                          Wavelength (CV × ERP): {waveInfo.erp.wavelength !== null ? `${waveInfo.erp.wavelength.toFixed(0)} cells` : '–'}
+                        </TipLabel>
+                        <p className="text-gray-700">
+                          {waveInfo.erp.wavelength !== null && waveInfo.wave.cv !== null
+                            ? `${waveInfo.wave.cv.toFixed(3)} cells/ms × ERP ${waveInfo.erp.erp} ms (one cell from rest, Cell tab protocol${waveInfo.erp.gradient ? `, τ_close ${waveInfo.erp.tauClose} ms, the middle of the gradient` : ''}).`
+                            : waveInfo.erp.erp === null ? 'The ERP could not be measured for these parameters.' : 'Needs a conduction velocity.'}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {waveInfo && waveInfo.passage && (
+                  <div className={`p-3 rounded ${waveInfo.passage.centre !== null && waveInfo.passage.exit === null ? 'bg-amber-50 border border-amber-200' : 'bg-gray-50'}`} data-testid="isthmus-passage">
+                    <TipLabel tip={arrhythmiaResultTooltips.isthmusPassage} className="font-semibold text-gray-800">
+                      Isthmus: {isthmusVerdict(waveInfo.passage)}
+                    </TipLabel>
+                    <p className="text-gray-700">
+                      Narrowest point (row {waveInfo.passage.row}, column {waveInfo.passage.col}):{' '}
+                      {waveInfo.passage.centre !== null ? `${waveInfo.passage.centre.toFixed(0)} ms` : 'not activated'}.
+                      {' '}Exit, {ISTHMUS_EXIT_DISTANCE} cells further (column {waveInfo.passage.exitCol}):{' '}
+                      {waveInfo.passage.exit !== null ? `${waveInfo.passage.exit.toFixed(0)} ms` : 'not activated'}.
+                      {waveInfo.passage.entry !== null && waveInfo.passage.centre !== null &&
+                        ` In: ${(waveInfo.passage.centre - waveInfo.passage.entry).toFixed(0)} ms for the ${ISTHMUS_EXIT_DISTANCE} cells before the narrowest point`}
+                      {waveInfo.passage.centre !== null && waveInfo.passage.exit !== null
+                        ? `; out: ${(waveInfo.passage.exit - waveInfo.passage.centre).toFixed(0)} ms for the ${ISTHMUS_EXIT_DISTANCE} cells after it.`
+                        : waveInfo.passage.entry !== null && waveInfo.passage.centre !== null ? '.' : ''}
                     </p>
                   </div>
                 )}
@@ -611,7 +740,9 @@ const ArrhythmiaModule: React.FC = () => {
                       ? 'No fibrosis in this run.'
                       : shownRequest.fibrosisPattern === FibrosisPattern.CIRCULAR
                         ? 'Share of cells inside the circular scar.'
-                        : `Target was ${(shownRequest.fibrosisDensity * 100).toFixed(0)} %; this is the share of cells actually made fibrotic.`}
+                        : shownRequest.fibrosisPattern === FibrosisPattern.ISTHMUS
+                          ? 'Share of cells inside the two scars.'
+                          : `Target was ${(shownRequest.fibrosisDensity * 100).toFixed(0)} %; this is the share of cells actually made fibrotic.`}
                   </p>
                 </div>
               </div>

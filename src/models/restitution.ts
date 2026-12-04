@@ -452,3 +452,42 @@ export function restitutionCsv(result: RestitutionResult, params: MsCellParams):
   );
   return [...head, cols.join(','), ...rows].join('\n') + '\n';
 }
+
+// ---------------------------------------------------------------------------
+// ERP of a single beat from rest (for the wavelength with the ERP)
+// ---------------------------------------------------------------------------
+
+/** The Cell tab's default pulse: amplitude 1.0 for 1 ms. */
+export const CELL_TAB_PULSE: PulseSettings = { amplitude: 1, duration: 1 };
+
+/**
+ * Effective refractory period of one beat from rest: the shortest S1-S2 coupling
+ * interval (whole ms) at which S2 gives a full action potential, found by
+ * bisection between 1 ms and `maxCi`. Same capture rule as the Cell tab (a
+ * response shorter than half the first APD is a stimulus response). Null when
+ * even `maxCi` does not capture or the cell does not fire at all.
+ */
+export function singleBeatErp(params: MsCellParams, pulse: PulseSettings = CELL_TAB_PULSE, maxCi: number = 1000): number | null {
+  const protocol: S1S2RestitutionProtocol = {
+    kind: 's1s2',
+    s1: { ...pulse, start: 5 },
+    bcl: 1000,
+    beats: 1,
+    s2: { ...pulse },
+    ciFrom: 1,
+    ciTo: maxCi,
+    ciStep: 1,
+  };
+  const prep = prepareS1S2(params, protocol);
+  if (prep.referenceApd === null) return null;
+  const captures = (ci: number) => s1s2Point(prep, ci).response === 'captured';
+  if (!captures(maxCi)) return null;
+  let lo = 1; // assumed not to capture (S2 during S1)
+  let hi = maxCi;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (captures(mid)) hi = mid;
+    else lo = mid;
+  }
+  return hi;
+}

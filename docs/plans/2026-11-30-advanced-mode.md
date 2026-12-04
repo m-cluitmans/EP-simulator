@@ -160,7 +160,7 @@ task); basic mode checked against the MSB1004 deck links.
 
 ## Progress
 
-**3 Dec 2026, branch `advanced-mode` (not committed, not deployed):** items 0, 1 and 2 are built.
+**3 Dec 2026, branch `advanced-mode` (commit 5be70a1, not deployed):** items 0, 1 and 2 are built.
 
 - Header switch (`ui.advanced`, remembered in `localStorage`), share-link field `a`, and `#adv` /
   `#model-adv` hashes. Basic mode test in `src/advancedMode.test.tsx`.
@@ -190,7 +190,38 @@ graded responses that the capture rule (APD ≥ ½ first APD) does not count. Th
 stimulus responses" shows it; the measurement rule is part of the result. Long APD shows the textbook
 case (slope > 1 and alternans).
 
-Next: item 3 (isthmus preset, ERP wavelength), then interventions and the pseudo-ECG.
+**4 Dec 2026: item 3 is built** (not deployed).
+
+- Arrhythmia tab, Advanced only: the **Isthmus** type and the pattern "Two scars, isthmus"
+  (`IsthmusRegion` in `ArrhythmiaModel.ts`: gap, column, radius; by default the radius follows the gap
+  so both scars reach the edges). Readout "Isthmus: conducted / blocked at the exit" with the first
+  activation 5 cells before, at and 5 cells after the narrowest point (`isthmusPassage`). Share-link
+  fields `ig`, `ic`, `iR`, `ie`.
+- **Wavelength (CV × ERP)** next to CV × APD in the Tissue and Arrhythmia tabs, Advanced only. The ERP
+  is of one cell from rest with the Cell tab pulse (`singleBeatErp` in `restitution.ts`, bisection to
+  1 ms; `erpWavelength` in `wavelength.ts`; with a gradient, τ_close at its middle).
+- 114 tests pass (11 new) and the production build compiles.
+
+**Measured (4 Dec, 100 × 100 grid, D 0.1, S1 from the left):**
+
+- **Default cell (τ_in 0.3): every gap conducts, even 1 cell.** The front is narrower than one cell
+  (√(D·τ_in) ≈ 0.17 cells), so the grid behaves like a chain of discrete cells and geometric
+  source–sink effects are weak. Plan the tutorial on this, not against it.
+- **Block needs lower excitability**, in a narrow window: τ_in 0.75 → a 1-cell gap blocks, 2 conducts;
+  0.78 → 1 blocks, 2 conducts; **0.80 → 2 blocks, 3 conducts** (the preset: gap 4, τ_in 0.8, 1300 ms);
+  0.82 → 5 still blocks; 0.85 → the plane wave itself fails. Block happens just past the narrowest
+  point (the gap centre activates, the exit does not).
+- Preset, gap 4: in 51 ms for the 5 cells before the narrowest point, out 66 ms for the 5 cells after
+  it: the wave slows on its way out.
+- Single-beat ERP (Cell tab pulse): Normal 200 ms, Long APD 324, Short APD 124, τ_in 0.8: 137.
+  Default Tissue run: CV 0.298 cells/ms, CV × APD 49 cells (APD 163.7), **CV × ERP 60 cells**.
+- With the isthmus, the CV over columns 20–80 crosses the gap, so its wavelength is not a plane-wave
+  value (the readout says so).
+
+Not yet tested: whether a too-small S2 fails to start a wave (goal 5's tutorial task). Given the
+discrete behaviour above it may not, at the default τ_in; measure before writing the task.
+
+Next: item 4 (interventions), then the pseudo-ECG.
 
 ## Bridge to OpenCARP
 

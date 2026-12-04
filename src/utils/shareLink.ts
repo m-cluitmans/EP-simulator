@@ -32,6 +32,8 @@ import {
   DEFAULT_ARRHYTHMIA_DURATION,
   DEFAULT_FIBROSIS_SEED,
   DEFAULT_SCAR,
+  DEFAULT_ISTHMUS,
+  IsthmusSettings,
   DEFAULT_ARRHYTHMIA_GRADIENT,
   loadArrhythmiaSettings
 } from '../store/slices/arrhythmiaSlice';
@@ -69,6 +71,7 @@ export interface ArrhythmiaShare {
   fibrosisDensity: number;
   fibrosisSeed: number;
   scar: CircleRegion;
+  isthmus: IsthmusSettings;
   repolarizationGradient: ArrhythmiaGradientSettings;
   simulationDuration: number;
 }
@@ -182,6 +185,10 @@ const ARRHYTHMIA_FIELDS: FieldSpec[] = [
   int('scr', ['scar', 'row'], 0, ARR_ROWS - 1),
   int('scc', ['scar', 'col'], 0, ARR_COLS - 1),
   int('scR', ['scar', 'radius'], 2, 40),
+  int('ig', ['isthmus', 'gap'], 1, 20),
+  int('ic', ['isthmus', 'col'], 0, ARR_COLS - 1),
+  int('iR', ['isthmus', 'radius'], 2, 60),
+  bool('ie', ['isthmus', 'toEdges']),
   bool('g', ['repolarizationGradient', 'enabled']),
   num('gl', ['repolarizationGradient', 'left'], 20, 200),
   num('gr', ['repolarizationGradient', 'right'], 20, 200),
@@ -236,6 +243,7 @@ export function defaultSettings(tab: ShareTab): CellShare | TissueShare | Arrhyt
         fibrosisDensity: 0,
         fibrosisSeed: DEFAULT_FIBROSIS_SEED,
         scar: { ...DEFAULT_SCAR },
+        isthmus: { ...DEFAULT_ISTHMUS },
         repolarizationGradient: { ...DEFAULT_ARRHYTHMIA_GRADIENT },
         simulationDuration: DEFAULT_ARRHYTHMIA_DURATION,
       };
@@ -271,6 +279,7 @@ export function arrhythmiaShareFromState(s: ArrhythmiaState): ArrhythmiaShare {
     fibrosisDensity: s.fibrosisDensity,
     fibrosisSeed: s.fibrosisSeed,
     scar: { ...s.scar },
+    isthmus: { ...s.isthmus },
     repolarizationGradient: { ...s.repolarizationGradient },
     simulationDuration: s.simulationDuration,
   };

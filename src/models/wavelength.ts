@@ -16,6 +16,8 @@
  */
 import { TissueSimulationResults, medianFirstApd, stimulusWindowsOfCell } from './TissueModel';
 import { beatsOfCell, classifyBeats } from './measurements';
+import { MsCellParams } from './MitchellSchaefferModel';
+import { singleBeatErp } from './restitution';
 
 export interface WaveMeasurement {
   /** Conduction velocity (cells/ms), median over rows; null if no row could be measured. */
@@ -113,4 +115,33 @@ export function reentryCycleLength(results: TissueSimulationResults, expectedAct
   }
   const m = median(intervals);
   return m === null ? null : { median: m, intervals: intervals.length, cells };
+}
+
+export interface ErpWavelength {
+  /** ERP (ms) of one beat from rest, Cell tab pulse; null if it could not be measured. */
+  erp: number | null;
+  /** CV x ERP (cells); null if either is missing. */
+  wavelength: number | null;
+  /** tau_close used for the ERP (the middle of a gradient, if there is one). */
+  tauClose: number;
+  gradient: boolean;
+}
+
+/**
+ * Wavelength with the ERP instead of the APD (Advanced mode). The ERP comes from
+ * a single cell with the same parameters (singleBeatErp: one S1 from rest, then
+ * S2, both amplitude 1.0 for 1 ms). With a tau_close gradient the ERP is taken
+ * for the middle of the gradient.
+ */
+export function erpWavelength(
+  cv: number | null,
+  cell: Pick<MsCellParams, 'tau_in' | 'tau_out' | 'tau_open' | 'tau_close' | 'v_gate'>,
+  gradient: { left: number; right: number } | null = null
+): ErpWavelength {
+  const tauClose = gradient ? (gradient.left + gradient.right) / 2 : cell.tau_close;
+  const params = {
+    tau_in: cell.tau_in, tau_out: cell.tau_out, tau_open: cell.tau_open, tau_close: tauClose, v_gate: cell.v_gate
+  };
+  const erp = singleBeatErp(params);
+  return { erp, wavelength: wavelengthOf(cv, erp), tauClose, gradient: gradient !== null };
 }

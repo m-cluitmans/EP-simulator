@@ -4,10 +4,11 @@ import {
   MAX_DIFFUSION,
   MIN_DIFFUSION,
   DEFAULT_STIMULUS_WIDTH,
-  markDisc
+  markDisc,
+  resolveTissueParams
 } from '../../models/TissueModel';
 import { voltageColorStops } from '../../utils/colorScales';
-import { measureWave } from '../../models/wavelength';
+import { measureWave, erpWavelength } from '../../models/wavelength';
 import { RootState } from '../../store';
 import {
   updateTissueParameters,
@@ -69,6 +70,7 @@ const squareOutline = (s: Square, color: string, label: string, dashed: boolean)
 const TissueModule: React.FC = () => {
   const dispatch = useDispatch();
   const tissueState = useSelector((state: RootState) => state.tissue);
+  const advanced = useSelector((state: RootState) => state.ui.advanced);
   const {
     params,
     results,
@@ -231,6 +233,14 @@ const TissueModule: React.FC = () => {
     const wave = measureWave(results);
     return { maxAt, activated, conducting, ...wave };
   }, [results]);
+
+  // Advanced: wavelength with the ERP of a single cell with the parameters of the run shown
+  const erpWave = useMemo(() => {
+    if (!advanced || !metrics || !shownRequest) return null;
+    const cell = resolveTissueParams(shownRequest.params);
+    const g = shownRequest.hasRepolarizationGradient && shownRequest.tauCloseValues ? shownRequest.tauCloseValues : null;
+    return erpWavelength(metrics.cv, cell, g);
+  }, [advanced, metrics, shownRequest]);
 
   const durationTooShort = s1s2 && simulationDuration < stimulus.s2StartTime + S2_CROSSING_TIME;
 
@@ -709,6 +719,19 @@ const TissueModule: React.FC = () => {
                       : 'needs both a conduction velocity and an APD'}
                   </div>
                 </div>
+                {erpWave && (
+                  <div className="bg-indigo-50 p-3 rounded" data-testid="erp-wavelength">
+                    <TipLabel tip={tissueMeasurementTooltips.wavelengthErp} className="text-sm text-gray-500">
+                      Wavelength (CV × ERP)
+                    </TipLabel>
+                    <div className="text-xl font-semibold">{erpWave.wavelength !== null ? `${erpWave.wavelength.toFixed(0)} cells` : '–'}</div>
+                    <div className="text-xs text-gray-500">
+                      {erpWave.wavelength !== null && metrics.cv !== null
+                        ? `${metrics.cv.toFixed(3)} cells/ms × ERP ${erpWave.erp} ms (one cell, Cell tab protocol${erpWave.gradient ? `, τ_close ${erpWave.tauClose} ms, the middle of the gradient` : ''})`
+                        : erpWave.erp === null ? 'the ERP could not be measured for these parameters' : 'needs a conduction velocity'}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

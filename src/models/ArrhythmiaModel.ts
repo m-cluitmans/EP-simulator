@@ -35,6 +35,17 @@ export interface CircleRegion {
   radius: number; // cells
 }
 
+/**
+ * Two circular scars, one above and one below an open channel (the isthmus).
+ * `gap` = open cells between the scars in the scars' centre column; `col` = that
+ * column; `radius` = radius of each scar (cells).
+ */
+export interface IsthmusRegion {
+  gap: number;
+  col: number;
+  radius: number;
+}
+
 export interface ArrhythmiaSimulationParams extends TissueParams {
   s1Amplitude: number;
   s1Duration: number;
@@ -44,13 +55,15 @@ export interface ArrhythmiaSimulationParams extends TissueParams {
   s2StartTime: number;   // = s1StartTime + coupling interval
   s1Location: Rect;
   s2Location: Rect;
-  fibrosisPattern: string; // 'none' | 'diffuse' | 'compact' | 'patchy' | 'circular'
+  fibrosisPattern: string; // 'none' | 'diffuse' | 'compact' | 'patchy' | 'circular' | 'isthmus'
   fibrosisDensity: number; // target fibrotic fraction (0..1); ignored for 'circular'
   simulationDuration: number;
   saveInterval: number;
   fibrosisSeed?: number;
   /** Centre and radius of the 'circular' scar. */
   scar?: CircleRegion;
+  /** The two scars and gap of the 'isthmus' pattern. */
+  isthmus?: IsthmusRegion;
   /** Linear tau_close gradient, left column to right column (ms). null/undefined = uniform. */
   repolarizationGradient?: { left: number; right: number } | null;
 }
@@ -177,7 +190,8 @@ export function generateFibrosis(
   pattern: string,
   density: number,
   seed: number = Date.now(),
-  scar?: CircleRegion
+  scar?: CircleRegion,
+  isthmus?: IsthmusRegion
 ): Uint8Array {
   const mask = new Uint8Array(rows * cols);
   const random = new SeededRandom(seed);
@@ -202,6 +216,12 @@ export function generateFibrosis(
       markDisc(mask, rows, cols, s.row, s.col, s.radius);
       break;
     }
+    case 'isthmus': {
+      const { upper, lower } = isthmusScars(rows, isthmus ?? defaultIsthmus(rows, cols));
+      markDisc(mask, rows, cols, upper.row, upper.col, upper.radius);
+      markDisc(mask, rows, cols, lower.row, lower.col, lower.radius);
+      break;
+    }
     default:
       break;
   }
@@ -210,6 +230,34 @@ export function generateFibrosis(
 
 export function defaultScar(rows: number, cols: number): CircleRegion {
   return { row: Math.floor(rows / 2), col: Math.floor(cols / 2), radius: 12 };
+}
+
+/** Default isthmus: a 6-cell gap in the middle column, scars that reach the top and bottom edges. */
+export function defaultIsthmus(rows: number, cols: number): IsthmusRegion {
+  return { gap: 6, col: Math.floor(cols / 2), radius: isthmusEdgeRadius(rows, 6) };
+}
+
+/** First open row of the gap (the gap is centred in the grid). */
+export function isthmusTop(rows: number, gap: number): number {
+  return Math.floor((rows - Math.max(0, Math.round(gap))) / 2);
+}
+
+/** Smallest scar radius at which both scars reach past the top and bottom edges. */
+export function isthmusEdgeRadius(rows: number, gap: number): number {
+  const g = Math.max(0, Math.round(gap));
+  const top = isthmusTop(rows, g);
+  return Math.max(Math.ceil(top / 2), Math.ceil((rows - top - g) / 2));
+}
+
+/** Centres of the two scars: the upper ends just above the gap, the lower just below it. */
+export function isthmusScars(rows: number, isthmus: IsthmusRegion): { upper: CircleRegion; lower: CircleRegion } {
+  const g = Math.max(0, Math.round(isthmus.gap));
+  const r = Math.max(1, Math.round(isthmus.radius));
+  const top = isthmusTop(rows, g);
+  return {
+    upper: { row: top - 1 - r, col: isthmus.col, radius: r },
+    lower: { row: top + g + r, col: isthmus.col, radius: r }
+  };
 }
 
 function rectBounds(rect: Rect, rows: number, cols: number) {
@@ -376,7 +424,7 @@ export function simulateArrhythmia(
   const duration = params.simulationDuration ?? 1500;
 
   const pattern = params.fibrosisPattern ?? 'none';
-  const nonConducting = generateFibrosis(rows, cols, pattern, params.fibrosisDensity ?? 0, params.fibrosisSeed ?? Date.now(), params.scar);
+  const nonConducting = generateFibrosis(rows, cols, pattern, params.fibrosisDensity ?? 0, params.fibrosisSeed ?? Date.now(), params.scar, params.isthmus);
 
   const s1Location = params.s1Location ?? { row: 0, col: 0, width: 5, height: rows };
   const s2Location = params.s2Location ?? { row: 30, col: 60, width: 20, height: 40 };
@@ -440,3 +488,38 @@ export function simulateArrhythmia(
 
 /** Worker / fallback entry point. */
 export const runArrhythmiaRequest = simulateArrhythmia;
+
+/** Cells this far past the narrowest point of the isthmus count as its exit. */
+export const ISTHMUS_EXIT_DISTANCE = 5;
+
+export interface IsthmusPassage {
+  /** Middle cell of the gap (narrowest point). */
+  row: number;
+  col: number;
+  /** First activation (ms) ISTHMUS_EXIT_DISTANCE cells before the gap (to the left), or null. */
+  entryCol: number;
+  entry: number | null;
+  /** First activation (ms) at the middle of the gap, or null. */
+  centre: number | null;
+  /** First activation (ms) ISTHMUS_EXIT_DISTANCE cells further on (to the right), or null. */
+  exitCol: number;
+  exit: number | null;
+}
+
+/**
+ * Did the first wave get through the isthmus? First activations before the gap, at its
+ * narrowest point and at its exit, along the middle row of the gap. Entry and exit cover
+ * the same distance, so their times compare the wave going in with the wave coming out.
+ */
+export function isthmusPassage(results: TissueSimulationResults, isthmus: IsthmusRegion): IsthmusPassage {
+  const g = Math.max(0, Math.round(isthmus.gap));
+  const row = isthmusTop(results.rows, g) + Math.floor(g / 2);
+  const col = Math.min(results.cols - 1, Math.max(0, Math.round(isthmus.col)));
+  const exitCol = Math.min(results.cols - 1, col + ISTHMUS_EXIT_DISTANCE);
+  const entryCol = Math.max(0, col - ISTHMUS_EXIT_DISTANCE);
+  const at = (c: number) => {
+    const t = results.activationTimes[row][c];
+    return t >= 0 ? t : null;
+  };
+  return { row, col, entryCol, entry: at(entryCol), centre: at(col), exitCol, exit: at(exitCol) };
+}

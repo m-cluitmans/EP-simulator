@@ -50,6 +50,11 @@ export const arrhythmiaParameterTooltips = {
     content: `Radius of the circular scar. A wave can circulate around a scar only if the path around it is longer than the wavelength (conduction velocity × refractory period).`,
     physiological: 'Scar-related ventricular tachycardia often circulates around or through a scar'
   },
+  isthmusGap: {
+    title: 'Isthmus (Advanced)',
+    content: `Two circular scars with an open channel (the isthmus) between them, at the column you choose. The wave enters a narrow channel and must then excite the wide tissue beyond it: a small source drives a large sink. If the excitability is low, the few cells at the exit cannot supply enough current and the wave blocks there, even though it got through the narrowest point. In this model the default cell (τ_in 0.3) is so excitable that even a 1-cell gap conducts; at τ_in 0.8 a 2-cell gap blocks and a 3-cell gap conducts (measured on this 100 × 100 grid).`,
+    physiological: 'Surviving channels through a post-infarction scar are the isthmuses of scar-related VT. Block and slow conduction at their exits help explain why the circuit is unidirectional and why ablation targets the isthmus.'
+  },
   fibroticFraction: {
     title: 'Fibrotic fraction',
     content: `The share of grid cells that are fibrotic, counted after the pattern has been generated. Use this number, not the density setting, when you compare patterns.`,
@@ -108,6 +113,16 @@ export const arrhythmiaResultTooltips = {
     title: 'Wavelength of the S1 wave (cells)',
     content: `Conduction velocity × APD of the S1 wave, measured as in the Tissue tab: CV from the first activation times at columns 20 and 80 (median over the rows), APD as the mean over all cells of their S1 beat. It is the length of tissue that is still refractory behind the wavefront. A reentry circuit must be longer than the wavelength, or the wave runs into its own refractory tail. The grid is 100 cells wide.`,
     physiological: 'A short wavelength (slow conduction, short APD) makes reentry easier; drugs that lengthen the APD lengthen the wavelength'
+  },
+  wavelengthErp: {
+    title: 'Wavelength with the ERP = conduction velocity × ERP (cells)',
+    content: `The same product, with the effective refractory period (ERP) instead of the APD. The ERP comes from one cell with the same parameters, measured as in the Cell tab: one S1 from rest, then an S2 (both amplitude 1.0 for 1 ms); the ERP is the shortest S1-S2 interval that gives a full action potential. In this model the ERP is longer than the APD: the APD ends at v = 0.1, but the gate h must recover further before a stimulus can fire the cell again. So CV × ERP is longer than CV × APD. Textbooks use both: the APD version is easier to measure, the ERP version is closer to what a returning wave runs into. Neither is exact in tissue: a wavefront excites a cell with the current from its neighbours, not with a 1.0 pulse, and both values are for the first beat from rest (at faster rates both shorten, see restitution).`,
+    physiological: 'Clinically the refractory period is measured with extrastimuli (S1-S2) at the catheter, so wavelength estimates in patients use the ERP.'
+  },
+  isthmusPassage: {
+    title: 'Did the wave get through the isthmus?',
+    content: `First activation of the S1 wave along the middle row of the gap: 5 cells before the narrowest point, at it, and 5 cells after it (the exit). Activated at the narrowest point but not at the exit means block at the exit: the source-sink mismatch where the channel opens into wider tissue. When the wave gets through, compare the time in with the time out over the same 5 cells: the wave slows as it leaves the channel, because the few cells in the channel must charge more cells beyond it.`,
+    physiological: 'Slow conduction and late potentials in an isthmus are what electrophysiologists map before ablating scar-related VT.'
   },
   cycleLength: {
     title: 'Reentry cycle length (ms)',

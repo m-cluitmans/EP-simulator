@@ -221,7 +221,38 @@ case (slope > 1 and alternans).
 Not yet tested: whether a too-small S2 fails to start a wave (goal 5's tutorial task). Given the
 discrete behaviour above it may not, at the default τ_in; measure before writing the task.
 
-Next: item 4 (interventions), then the pseudo-ECG.
+### 4 Dec 2026: item 4 is built
+
+- **Interventions panel** (Arrhythmia tab, Advanced only): up to three, each a shock (amplitude,
+  duration) or a change of τ_close or τ_in, on all cells or a rectangle (sliders or *Draw area* on the
+  map). Markers on the time slider (click jumps to the frame), areas outlined on the map, and "What
+  happened" says when reentry stopped (last re-excitation) or that it is still going. Share links carry
+  the three slots. Basic-mode requests are unchanged (no `interventions` field).
+- **Engine:** τ_in is now a per-cell array in both kernels (the SIMD module reads it like τ_close;
+  bit-for-bit the same results as before). `ParamEvent {time, param, value, cells}` rewrites the arrays
+  before the step at `time`, so an event at 0 equals the static setting. Shocks are stimuli.
+- **Analysis:** a shock that captured (≥ 25 cells fired during it) explains one activation per cell
+  from the shock on, like S2, so shocks in recovered tissue are not called reentry. `quietAtEnd` (all
+  v < 0.1 in the last frame) now overrides `sustained`: a run that ends quiet is "stopped" even if the
+  last re-excitation fell in the last 300 ms (before, τ_close 150 from 700 ms, ended at 1252 ms, was
+  called sustained). The presets' readouts are unchanged.
+- 129 tests pass (15 new) and the production build compiles.
+
+**Measured (4 Dec, Reentry preset: reentry from 549 ms, cycle 169 ms):**
+
+- **Full shock** (1 for 2 ms): stops reentry at the shock, at every time tried (600–1300 ms).
+- **Partial shock**: the left 50, 60 or 75 % of the tissue does not stop it; 90 % does. Right half: no.
+- **τ_close** from 600–900 ms: **250 or 300 stops it every time** (within two cycles); 200 at 700–900
+  but not at 600; **150 only sometimes** (stopped from 700 and 800 ms, not from 600 or 900 in 3000 ms
+  runs; the cycle lengthens to about 250 ms). The plan's expected test (150 at 600 stops it) was wrong.
+- **τ_in** from 600–1000 ms: **0.6 and 0.65 stop it every time**; 0.55 sometimes; 0.5 slows it (cycle
+  239 ms) and it goes on. A plane wave still conducts at τ_in 0.8, so reentry stops at an excitability
+  at which normal conduction still works.
+- Teaching use: "find the smallest τ_close that stops reentry", "how much of the tissue must a shock
+  cover". The timing dependence at τ_close 150 is itself a point (whether the lengthened wavelength
+  still fits depends on where the wave is).
+
+Next: item 5 (pseudo-ECG), then the test week.
 
 ## Bridge to OpenCARP
 

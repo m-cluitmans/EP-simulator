@@ -35,9 +35,13 @@ import {
   DEFAULT_ISTHMUS,
   IsthmusSettings,
   DEFAULT_ARRHYTHMIA_GRADIENT,
+  DEFAULT_INTERVENTION,
+  INTERVENTION_KINDS,
+  InterventionSettings,
+  SHOCK_DURATION,
   loadArrhythmiaSettings
 } from '../store/slices/arrhythmiaSlice';
-import { CircleRegion } from '../models/ArrhythmiaModel';
+import { CircleRegion, InterventionKind, MAX_INTERVENTIONS } from '../models/ArrhythmiaModel';
 
 export const SHARE_VERSION = 1;
 export const SHARE_HASH_PREFIX = '#s=';
@@ -74,6 +78,8 @@ export interface ArrhythmiaShare {
   isthmus: IsthmusSettings;
   repolarizationGradient: ArrhythmiaGradientSettings;
   simulationDuration: number;
+  /** Always MAX_INTERVENTIONS slots (Advanced mode uses them). */
+  interventions: InterventionSettings[];
 }
 
 /** `advanced`: the link also switches on Advanced mode (field `a`, written only when true). */
@@ -169,6 +175,21 @@ function rectFields(key: string, path: string[]): FieldSpec[] {
   ];
 }
 
+/** One intervention slot; the kind comes before the value, whose range depends on it. */
+function interventionFields(i: number): FieldSpec[] {
+  const path = ['interventions', String(i)];
+  const kindOf = (s: any): InterventionKind => s.interventions[i].kind;
+  return [
+    bool(`x${i}e`, [...path, 'enabled']),
+    oneOf(`x${i}k`, [...path, 'kind'], Object.keys(INTERVENTION_KINDS)),
+    num(`x${i}t`, [...path, 'time'], 0, 3000),
+    num(`x${i}v`, [...path, 'value'], (s) => INTERVENTION_KINDS[kindOf(s)].min, (s) => INTERVENTION_KINDS[kindOf(s)].max),
+    num(`x${i}d`, [...path, 'duration'], SHOCK_DURATION.min, SHOCK_DURATION.max),
+    bool(`x${i}a`, [...path, 'everywhere']),
+    ...rectFields(`x${i}`, [...path, 'region']),
+  ];
+}
+
 const ARRHYTHMIA_FIELDS: FieldSpec[] = [
   oneOf('ty', ['selectedArrhythmiaType'], Object.values(ArrhythmiaType)),
   ...cellParamFields(['cell']),
@@ -193,6 +214,7 @@ const ARRHYTHMIA_FIELDS: FieldSpec[] = [
   num('gl', ['repolarizationGradient', 'left'], 20, 200),
   num('gr', ['repolarizationGradient', 'right'], 20, 200),
   num('dur', ['simulationDuration'], 500, 3000),
+  ...Array.from({ length: MAX_INTERVENTIONS }, (_, i) => interventionFields(i)).flat(),
 ];
 
 const FIELDS: Record<ShareTab, FieldSpec[]> = { cell: CELL_FIELDS, tissue: TISSUE_FIELDS, arrhythmia: ARRHYTHMIA_FIELDS };
@@ -246,6 +268,10 @@ export function defaultSettings(tab: ShareTab): CellShare | TissueShare | Arrhyt
         isthmus: { ...DEFAULT_ISTHMUS },
         repolarizationGradient: { ...DEFAULT_ARRHYTHMIA_GRADIENT },
         simulationDuration: DEFAULT_ARRHYTHMIA_DURATION,
+        interventions: Array.from({ length: MAX_INTERVENTIONS }, () => ({
+          ...DEFAULT_INTERVENTION,
+          region: { ...DEFAULT_INTERVENTION.region },
+        })),
       };
   }
 }
@@ -282,6 +308,7 @@ export function arrhythmiaShareFromState(s: ArrhythmiaState): ArrhythmiaShare {
     isthmus: { ...s.isthmus },
     repolarizationGradient: { ...s.repolarizationGradient },
     simulationDuration: s.simulationDuration,
+    interventions: s.interventions.map((iv) => ({ ...iv, region: { ...iv.region } })),
   };
 }
 

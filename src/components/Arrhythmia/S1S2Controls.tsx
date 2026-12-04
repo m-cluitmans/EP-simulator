@@ -13,7 +13,7 @@ interface S1S2ControlsProps {
 }
 
 /** Rectangle editor (top-left row/column, width, height) in grid cells. */
-const RectFields: React.FC<{ id: string; rect: Rect; rows: number; cols: number; onChange: (r: Rect) => void; disabled?: boolean }> = ({
+export const RectFields: React.FC<{ id: string; rect: Rect; rows: number; cols: number; onChange: (r: Rect) => void; disabled?: boolean }> = ({
   id, rect, rows, cols, onChange, disabled
 }) => (
   <div className="grid grid-cols-2 gap-3">

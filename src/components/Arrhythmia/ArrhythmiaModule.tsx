@@ -10,6 +10,7 @@ import {
   setFibrosisSeed,
   setScar,
   setIsthmus,
+  setIntervention,
   setArrhythmiaGradient,
   setArrhythmiaDuration,
   setArrhythmiaResults,
@@ -21,16 +22,19 @@ import {
 import { useArrhythmiaSimulation, SimulationStatus } from '../../hooks/useSimulation';
 import { useFramePlayer } from '../../hooks/useFramePlayer';
 import {
-  ArrhythmiaResults, Rect, Side, generateFibrosis, isthmusPassage, ISTHMUS_EXIT_DISTANCE
+  ArrhythmiaResults, Intervention, Rect, Side, generateFibrosis, isthmusPassage, ISTHMUS_EXIT_DISTANCE
 } from '../../models/ArrhythmiaModel';
 import { voltageColorStops } from '../../utils/colorScales';
+import { STIMULUS_RESPONSE_DELAY } from '../../models/measurements';
 import { measureWave, reentryCycleLength, erpWavelength } from '../../models/wavelength';
 import ArrhythmiaVisualization from './ArrhythmiaVisualization';
 import S1S2Controls from './S1S2Controls';
+import InterventionControls, { INTERVENTION_COLOR, INTERVENTION_SYMBOL, describeIntervention } from './InterventionControls';
 import { CellApCard } from '../common/CellTracePanel';
 import GridCanvas, { GridCell, GridCircle, GridOutline, gridPixels, rgbScale } from '../common/GridCanvas';
 import {
-  MapTool, MapToolOption, MapToolBar, INSPECT_OPTION, activeTool, rectFromDrag, discFromDrag
+  MapTool, MapToolOption, MapToolBar, INSPECT_OPTION, activeTool, rectFromDrag, discFromDrag,
+  interventionTool, interventionOfTool
 } from '../common/mapEditing';
 import RunBar from '../common/RunBar';
 import ShareLinkButton from '../common/ShareLinkButton';
@@ -109,6 +113,19 @@ function reentrySummary(r: ArrhythmiaResults, duration: number): string {
   return `Reentry: ${first}; ${turns}; ${end}. ${re.cellCount} cells were re-excited.`;
 }
 
+/** What the interventions did to the reentry: when it stopped, or that it went on. */
+function interventionVerdict(r: ArrhythmiaResults, list: Intervention[], duration: number): string {
+  const re = r.reentry;
+  if (!re.detected) return 'no reentry in this run';
+  const first = Math.min(...list.map((iv) => iv.time));
+  if (re.sustained) return `reentry still going at the end of the run (${duration} ms)`;
+  const last = re.lastTime ?? 0;
+  // A re-excitation just before the intervention is the wave it stopped (same margin as for stimulus responses)
+  if (last < first - STIMULUS_RESPONSE_DELAY) return `reentry had already stopped at ${last.toFixed(0)} ms, before the first intervention`;
+  if (last < first + 1) return `reentry stopped at the first intervention (last re-excitation at ${last.toFixed(0)} ms)`;
+  return `reentry stopped at ${last.toFixed(0)} ms (last re-excitation), ${(last - first).toFixed(0)} ms after the first intervention`;
+}
+
 function isthmusVerdict(p: { centre: number | null; exit: number | null }): string {
   if (p.centre === null) return 'the wave did not reach the gap';
   if (p.exit === null) return 'blocked at the exit';
@@ -127,6 +144,7 @@ const ArrhythmiaModule: React.FC = () => {
     fibrosisSeed,
     scar,
     isthmus,
+    interventions,
     repolarizationGradient: gradient,
     simulationDuration,
     results,
@@ -169,7 +187,7 @@ const ArrhythmiaModule: React.FC = () => {
 
   const runArrhythmiaSimulation = () => {
     setIsAnimating(false);
-    runSimulation(buildArrhythmiaRequest(arrState));
+    runSimulation(buildArrhythmiaRequest(arrState, advanced));
   };
 
   // Wavelength of the S1 wave (only activations before S2) and, with reentry, its cycle length
@@ -190,11 +208,22 @@ const ArrhythmiaModule: React.FC = () => {
   const s2Planned = selectedArrhythmiaType !== ArrhythmiaType.NORMAL && s1s2Protocol.s2Amplitude > 0;
   const scarPlanned = fibrosisPattern === FibrosisPattern.CIRCULAR;
 
-  // What the mouse does on the map: inspect cells (default), draw S2, place the circular scar
+  // Interventions with an area (Advanced mode): each can be drawn on the map
+  const areaInterventions = useMemo(
+    () => (advanced ? interventions.map((iv, i) => ({ iv, i })).filter(({ iv }) => iv.enabled && !iv.everywhere) : []),
+    [advanced, interventions]
+  );
+
+  // What the mouse does on the map: inspect cells (default), draw S2, place the circular scar, draw an intervention area
   const toolOptions: MapToolOption[] = [
     INSPECT_OPTION,
     ...(s2Planned ? [{ tool: 'drawS2' as MapTool, label: 'Draw S2', hint: 'Drag to draw the S2 area; a click moves S2 to that cell.' }] : []),
-    ...(scarPlanned ? [{ tool: 'placeCircle' as MapTool, label: 'Place scar', hint: 'Drag from the centre outwards to place the scar; a click moves it.' }] : [])
+    ...(scarPlanned ? [{ tool: 'placeCircle' as MapTool, label: 'Place scar', hint: 'Drag from the centre outwards to place the scar; a click moves it.' }] : []),
+    ...areaInterventions.map(({ iv, i }) => ({
+      tool: interventionTool(i),
+      label: `Draw area ${INTERVENTION_SYMBOL[iv.kind]}${i + 1}`,
+      hint: `Drag to draw the area of intervention ${i + 1}; a click moves it to that cell.`
+    }))
   ];
   const tool = activeTool(chosenTool, toolOptions);
   const toolHint = toolOptions.find((o) => o.tool === tool)?.hint;
@@ -203,15 +232,33 @@ const ArrhythmiaModule: React.FC = () => {
       dispatch(updateS1S2Protocol({ s2Location: rectFromDrag(start, current, s1s2Protocol.s2Location, tissueParams.rows, tissueParams.cols) }));
     } else if (tool === 'placeCircle') {
       dispatch(setScar(discFromDrag(start, current, scar.radius, SCAR_RADIUS.min, SCAR_RADIUS.max)));
+    } else {
+      const index = interventionOfTool(tool);
+      if (index !== null) {
+        const region = rectFromDrag(start, current, interventions[index].region, tissueParams.rows, tissueParams.cols);
+        dispatch(setIntervention({ index, update: { region } }));
+      }
     }
   };
   const onDrag = tool === 'inspect' ? undefined : handleDrag;
 
-  // S2 area and scar of the next run, drawn when they differ from the run shown
+  // S2 area and scar of the next run, drawn when they differ from the run shown;
+  // intervention areas of the run shown (dashed) and of the next run (solid, when different)
+  const shownInterventions = useMemo(() => shownRequest?.interventions ?? [], [shownRequest]);
   const plannedOutlines = useMemo<GridOutline[]>(() => {
-    if (!s2Planned || (s2Shown && sameRect(s2Shown, s1s2Protocol.s2Location))) return [];
-    return [{ ...s1s2Protocol.s2Location, color: PLANNED_COLOR, label: 'S2 next run', dashed: false }];
-  }, [s2Planned, s2Shown, s1s2Protocol.s2Location]);
+    const list: GridOutline[] = [];
+    if (s2Planned && !(s2Shown && sameRect(s2Shown, s1s2Protocol.s2Location))) {
+      list.push({ ...s1s2Protocol.s2Location, color: PLANNED_COLOR, label: 'S2 next run', dashed: false });
+    }
+    shownInterventions.forEach((iv) => {
+      if (iv.region) list.push({ ...iv.region, color: INTERVENTION_COLOR, label: `${INTERVENTION_SYMBOL[iv.kind]} ${iv.time} ms`, dashed: true });
+    });
+    areaInterventions.forEach(({ iv, i }) => {
+      const same = shownInterventions.some((s) => s.region && s.kind === iv.kind && s.time === iv.time && sameRect(s.region, iv.region));
+      if (!same) list.push({ ...iv.region, color: INTERVENTION_COLOR, label: `${INTERVENTION_SYMBOL[iv.kind]}${i + 1} next run`, dashed: false });
+    });
+    return list;
+  }, [s2Planned, s2Shown, s1s2Protocol.s2Location, shownInterventions, areaInterventions]);
   const plannedCircles = useMemo<GridCircle[]>(() => {
     if (!scarPlanned) return [];
     const shown = shownRequest && shownRequest.fibrosisPattern === FibrosisPattern.CIRCULAR ? shownRequest.scar : null;
@@ -226,8 +273,9 @@ const ArrhythmiaModule: React.FC = () => {
     const pixels = gridPixels(rows * cols, () => 0, rgbScale(0, 1, voltageColorStops), () => true, mask);
     const list: GridOutline[] = [{ ...s1s2Protocol.s1Location, color: '#1d4ed8', label: 'S1' }];
     if (s2Planned) list.push({ ...s1s2Protocol.s2Location, color: PLANNED_COLOR, label: 'S2', dashed: false });
+    areaInterventions.forEach(({ iv, i }) => list.push({ ...iv.region, color: INTERVENTION_COLOR, label: `${INTERVENTION_SYMBOL[iv.kind]}${i + 1}`, dashed: false }));
     return { rows, cols, pixels, outlines: list };
-  }, [tissueParams, fibrosisPattern, fibrosisDensity, fibrosisSeed, scar, isthmus, s1s2Protocol.s1Location, s1s2Protocol.s2Location, s2Planned]);
+  }, [tissueParams, fibrosisPattern, fibrosisDensity, fibrosisSeed, scar, isthmus, s1s2Protocol.s1Location, s1s2Protocol.s2Location, s2Planned, areaInterventions]);
 
   const usesDensity = fibrosisPattern === FibrosisPattern.DIFFUSE || fibrosisPattern === FibrosisPattern.PATCHY || fibrosisPattern === FibrosisPattern.COMPACT;
 
@@ -343,6 +391,14 @@ const ArrhythmiaModule: React.FC = () => {
           </div>
 
           <S1S2Controls className="mb-6" />
+
+          {advanced && (
+            <InterventionControls
+              className="mb-6"
+              drawing={interventionOfTool(tool)}
+              onDraw={(i) => setChosenTool(interventionTool(i))}
+            />
+          )}
 
           {/* Fibrosis and gradient */}
           <div className="bg-white rounded-lg shadow-lg p-4 mb-6">
@@ -625,6 +681,28 @@ const ArrhythmiaModule: React.FC = () => {
                     dispatch(setCurrentArrhythmiaTimeIndex(parseInt(e.target.value, 10)));
                   }}
                 />
+                {shownInterventions.length > 0 && (
+                  <div className="relative h-5 mb-2 text-xs" aria-label="Interventions on the time line">
+                    {shownInterventions.map((iv, k) => {
+                      const end = results.frameTimes[frameCount - 1] || 1;
+                      const frame = Math.round(iv.time / results.saveInterval);
+                      return (
+                        <button
+                          key={k}
+                          className="absolute -translate-x-1/2 px-1 rounded bg-violet-100 text-violet-800 hover:bg-violet-200 whitespace-nowrap"
+                          style={{ left: `${Math.min(100, (100 * iv.time) / end)}%` }}
+                          title={describeIntervention(iv)}
+                          onClick={() => {
+                            setIsAnimating(false);
+                            dispatch(setCurrentArrhythmiaTimeIndex(Math.min(frameCount - 1, frame)));
+                          }}
+                        >
+                          {INTERVENTION_SYMBOL[iv.kind]} {iv.time}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 <ArrhythmiaVisualization
                   results={results}
                   frameIndex={currentTimeIndex}
@@ -671,6 +749,16 @@ const ArrhythmiaModule: React.FC = () => {
                   </TipLabel>
                   <p className="text-gray-700">{reentrySummary(results, shownRequest.simulationDuration)}</p>
                 </div>
+                {shownInterventions.length > 0 && (
+                  <div className="p-3 rounded bg-violet-50 border border-violet-200" data-testid="intervention-outcome">
+                    <TipLabel tip={arrhythmiaParameterTooltips.interventions} className="font-semibold text-gray-800">
+                      Interventions: {interventionVerdict(results, shownInterventions, shownRequest.simulationDuration)}
+                    </TipLabel>
+                    <ol className="list-decimal ml-5 text-gray-700">
+                      {shownInterventions.map((iv, k) => <li key={k}>{describeIntervention(iv)}</li>)}
+                    </ol>
+                  </div>
+                )}
                 <div className={`p-3 rounded ${results.blockDetected ? 'bg-amber-50 border border-amber-200' : 'bg-gray-50'}`}>
                   <TipLabel tip={arrhythmiaResultTooltips.blockFlag} className="font-semibold text-gray-800">
                     Unidirectional block: {results.blockDetected ? 'detected' : 'not detected'}

@@ -8,6 +8,8 @@
  * - Space in grid cells (dx = 1), time in ms, voltage normalized 0..1.
  * - Forward Euler with a fixed time step TISSUE_DT = 0.05 ms.
  * - Stimuli are currents added to dv/dt inside the step.
+ * - tau_close and tau_in are per-cell arrays (a gradient, or a ParamEvent that
+ *   changes them during the run); the other parameters are the same everywhere.
  * - Grid edges and non-conducting cells (obstacle, fibrosis) are no-flux:
  *   a non-conducting neighbour is replaced by the cell's own voltage in the
  *   Laplacian, so no current flows into it. Non-conducting cells are not simulated.
@@ -110,6 +112,18 @@ export interface StimulusRegion {
   cells: number[];
 }
 
+/**
+ * A change of a cell parameter during the run (an intervention): from `time` (ms) on,
+ * the cells (all cells when null) use the new value. Applied before the step that
+ * starts at `time`, so an event at time 0 equals the static setting.
+ */
+export interface ParamEvent {
+  time: number;
+  param: 'tau_close' | 'tau_in';
+  value: number;
+  cells: number[] | null;
+}
+
 export interface TissueRunConfig {
   params: TissueParams;
   duration: number;
@@ -117,6 +131,8 @@ export interface TissueRunConfig {
   nonConducting?: Uint8Array | null;
   /** Linear tau_close gradient from left column to right column. */
   tauCloseGradient?: { left: number; right: number } | null;
+  /** Parameter changes during the run, applied in time order. */
+  paramEvents?: ParamEvent[];
   saveInterval?: number;
   /** Override the time step (ms). Only for numerical checks; the app always uses TISSUE_DT. */
   dtOverride?: number;
@@ -190,7 +206,7 @@ export function runTissue(config: TissueRunConfig, onProgress?: (percent: number
 
   const blocked = config.nonConducting ?? new Uint8Array(n);
   const mesh = buildMesh(rows, cols, blocked);
-  const consts = new StepConstants(D, dt, tau_in, tau_out, tau_open, v_gate);
+  const consts = new StepConstants(D, dt, tau_out, tau_open, v_gate);
   const solver = createSolver(n, cols, mesh, consts, config.useSimd ?? true);
 
   // Per-cell 1/tau_close (uniform unless a gradient is requested)
@@ -206,6 +222,23 @@ export function runTissue(config: TissueRunConfig, onProgress?: (percent: number
   } else {
     invTauClose.fill(1 / params.tau_close);
   }
+  solver.invTauIn.fill(1 / tau_in);
+
+  // Parameter events as steps, in time order (stable for equal times)
+  const events = (config.paramEvents ?? [])
+    .filter((e) => e.value > 0 && e.time >= 0)
+    .map((e, i) => ({ k: Math.round(e.time / dt), i, e }))
+    .sort((a, b) => a.k - b.k || a.i - b.i);
+  let nextEvent = 0;
+  const applyEvent = (e: ParamEvent) => {
+    const target = e.param === 'tau_close' ? invTauClose : solver.invTauIn;
+    const inv = 1 / e.value;
+    if (e.cells === null) {
+      target.fill(inv);
+    } else {
+      for (const c of e.cells) if (c >= 0 && c < n) target[c] = inv;
+    }
+  };
 
   // Non-conducting cells are never updated: they stay at v = 0, h = 0 in both buffers.
   let v = solver.vA;
@@ -238,6 +271,7 @@ export function runTissue(config: TissueRunConfig, onProgress?: (percent: number
   const progressEvery = Math.max(1, Math.floor(nSteps / 100));
 
   for (let step = 0; step < nSteps; step++) {
+    while (nextEvent < events.length && events[nextEvent].k <= step) applyEvent(events[nextEvent++].e);
     // Rebuild the stimulus current only when the set of active stimuli changes
     let set = 0;
     for (let s = 0; s < stimuli.length; s++) {
@@ -256,7 +290,7 @@ export function runTissue(config: TissueRunConfig, onProgress?: (percent: number
 
     const tNew = (step + 1) * dt;
     solver.stepRuns(aToB);
-    stepIrregular(v, vNext, h, istim, invTauClose, mesh.irregular, mesh.nb, consts);
+    stepIrregular(v, vNext, h, istim, invTauClose, solver.invTauIn, mesh.irregular, mesh.nb, consts);
     if (solver.crossings) {
       tracker.checkCells(v, vNext, tNew, dt, solver.events, solver.crossings(aToB));
     } else {
@@ -389,14 +423,12 @@ function buildMesh(rows: number, cols: number, blocked: Uint8Array): Mesh {
 class StepConstants {
   readonly D: number;
   readonly dt: number;
-  readonly invTauIn: number;
   readonly invTauOut: number;
   readonly invTauOpen: number;
   readonly vGate: number;
-  constructor(D: number, dt: number, tau_in: number, tau_out: number, tau_open: number, vGate: number) {
+  constructor(D: number, dt: number, tau_out: number, tau_open: number, vGate: number) {
     this.D = D;
     this.dt = dt;
-    this.invTauIn = 1 / tau_in;
     this.invTauOut = 1 / tau_out;
     this.invTauOpen = 1 / tau_open;
     this.vGate = vGate;
@@ -416,6 +448,7 @@ interface Solver {
   h: Float64Array;
   istim: Float64Array;
   invTauClose: Float64Array;
+  invTauIn: Float64Array;
   /** Update the regular runs from vA into vB (aToB) or from vB into vA. */
   stepRuns: (aToB: boolean) => void;
   /**
@@ -450,9 +483,9 @@ export function simdKernelAvailable(): boolean {
 
 type SimdCrossings = (oldOff: number, newOff: number, n: number, eventsOff: number, act: number, rep: number) => number;
 type SimdStepRuns = (
-  vOff: number, vNextOff: number, hOff: number, istimOff: number, invTauCloseOff: number,
+  vOff: number, vNextOff: number, hOff: number, istimOff: number, invTauCloseOff: number, invTauInOff: number,
   runsOff: number, nRuns: number, colsBytes: number,
-  D: number, dt: number, invTauIn: number, invTauOut: number, invTauOpen: number, vGate: number
+  D: number, dt: number, invTauOut: number, invTauOpen: number, vGate: number
 ) => void;
 
 function createSolver(n: number, cols: number, mesh: Mesh, k: StepConstants, useSimd: boolean): Solver {
@@ -460,13 +493,13 @@ function createSolver(n: number, cols: number, mesh: Mesh, k: StepConstants, use
   if (wasm) {
     try {
       const nRuns = mesh.runStart.length;
-      const bytes = 5 * 8 * n + 8 * nRuns + 4 * (n + 2);
+      const bytes = 6 * 8 * n + 8 * nRuns + 4 * (n + 2);
       const memory = new WebAssembly.Memory({ initial: Math.ceil(bytes / 65536) + 1 });
       const exports = new WebAssembly.Instance(wasm, { env: { mem: memory } }).exports;
       const step = exports.stepRuns as SimdStepRuns;
       const crossings = exports.crossings as SimdCrossings;
       const buf = memory.buffer;
-      const [offA, offB, offH, offIs, offItc, offRuns] = [0, 8 * n, 16 * n, 24 * n, 32 * n, 40 * n];
+      const [offA, offB, offH, offIs, offItc, offIti, offRuns] = [0, 8 * n, 16 * n, 24 * n, 32 * n, 40 * n, 48 * n];
       const offEvents = offRuns + 8 * nRuns;
       const runs = new Int32Array(buf, offRuns, 2 * nRuns);
       for (let r = 0; r < nRuns; r++) {
@@ -480,9 +513,10 @@ function createSolver(n: number, cols: number, mesh: Mesh, k: StepConstants, use
         h: new Float64Array(buf, offH, n),
         istim: new Float64Array(buf, offIs, n),
         invTauClose: new Float64Array(buf, offItc, n),
+        invTauIn: new Float64Array(buf, offIti, n),
         stepRuns: (aToB) => step(
-          aToB ? offA : offB, aToB ? offB : offA, offH, offIs, offItc, offRuns, nRuns, colsBytes,
-          k.D, k.dt, k.invTauIn, k.invTauOut, k.invTauOpen, k.vGate
+          aToB ? offA : offB, aToB ? offB : offA, offH, offIs, offItc, offIti, offRuns, nRuns, colsBytes,
+          k.D, k.dt, k.invTauOut, k.invTauOpen, k.vGate
         ),
         crossings: (aToB) => crossings(
           aToB ? offA : offB, aToB ? offB : offA, n, offEvents, ACTIVATION_THRESHOLD, REPOLARIZATION_THRESHOLD
@@ -499,8 +533,9 @@ function createSolver(n: number, cols: number, mesh: Mesh, k: StepConstants, use
     h: new Float64Array(n),
     istim: new Float64Array(n),
     invTauClose: new Float64Array(n),
+    invTauIn: new Float64Array(n),
     stepRuns: (aToB) => stepRuns(
-      aToB ? solver.vA : solver.vB, aToB ? solver.vB : solver.vA, solver.h, solver.istim, solver.invTauClose,
+      aToB ? solver.vA : solver.vB, aToB ? solver.vB : solver.vA, solver.h, solver.istim, solver.invTauClose, solver.invTauIn,
       mesh.runStart, mesh.runEnd, cols, k
     ),
     crossings: null,
@@ -522,12 +557,11 @@ function createSolver(n: number, cols: number, mesh: Mesh, k: StepConstants, use
  */
 
 function stepRuns(
-  v: Float64Array, vNext: Float64Array, h: Float64Array, istim: Float64Array, invTauClose: Float64Array,
+  v: Float64Array, vNext: Float64Array, h: Float64Array, istim: Float64Array, invTauClose: Float64Array, invTauIn: Float64Array,
   runStart: Int32Array, runEnd: Int32Array, cols: number, k: StepConstants
 ): void {
   const D = k.D;
   const dt = k.dt;
-  const invTauIn = k.invTauIn;
   const invTauOut = k.invTauOut;
   const invTauOpen = k.invTauOpen;
   const vGate = k.vGate;
@@ -537,7 +571,7 @@ function stepRuns(
       const vc = v[c];
       const hc = h[c];
       const lap = v[c - cols] + v[c + cols] + v[c - 1] + v[c + 1] - 4 * vc;
-      const dv = D * lap + hc * vc * vc * (1 - vc) * invTauIn - vc * invTauOut + istim[c];
+      const dv = D * lap + hc * vc * vc * (1 - vc) * invTauIn[c] - vc * invTauOut + istim[c];
       let vn = vc + dt * dv;
       vn = vn < 0 ? 0 : vn > 1 ? 1 : vn;
       vNext[c] = vn;
@@ -548,12 +582,11 @@ function stepRuns(
 }
 
 function stepIrregular(
-  v: Float64Array, vNext: Float64Array, h: Float64Array, istim: Float64Array, invTauClose: Float64Array,
+  v: Float64Array, vNext: Float64Array, h: Float64Array, istim: Float64Array, invTauClose: Float64Array, invTauIn: Float64Array,
   cells: Int32Array, nb: Int32Array, k: StepConstants
 ): void {
   const D = k.D;
   const dt = k.dt;
-  const invTauIn = k.invTauIn;
   const invTauOut = k.invTauOut;
   const invTauOpen = k.invTauOpen;
   const vGate = k.vGate;
@@ -563,7 +596,7 @@ function stepIrregular(
     const hc = h[c];
     const b = 4 * c;
     const lap = v[nb[b]] + v[nb[b + 1]] + v[nb[b + 2]] + v[nb[b + 3]] - 4 * vc;
-    const dv = D * lap + hc * vc * vc * (1 - vc) * invTauIn - vc * invTauOut + istim[c];
+    const dv = D * lap + hc * vc * vc * (1 - vc) * invTauIn[c] - vc * invTauOut + istim[c];
     let vn = vc + dt * dv;
     vn = vn < 0 ? 0 : vn > 1 ? 1 : vn;
     vNext[c] = vn;

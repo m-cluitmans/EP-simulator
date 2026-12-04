@@ -1,7 +1,8 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { TissueParams, DEFAULT_TISSUE_PARAMS } from '../../models/TissueModel';
 import {
-  ArrhythmiaResults, ArrhythmiaSimulationParams, CircleRegion, IsthmusRegion, Rect, isthmusEdgeRadius
+  ArrhythmiaResults, ArrhythmiaSimulationParams, CircleRegion, Intervention, InterventionKind, IsthmusRegion, Rect,
+  MAX_INTERVENTIONS, isthmusEdgeRadius
 } from '../../models/ArrhythmiaModel';
 
 // S1-S2 protocol parameters (times in ms, locations in cells: top-left corner + size)
@@ -40,6 +41,46 @@ export interface IsthmusSettings extends IsthmusRegion {
   toEdges: boolean;
 }
 
+/**
+ * One intervention slot of the Arrhythmia tab (Advanced mode). There are always
+ * MAX_INTERVENTIONS slots; `enabled` says which are used. `region` is kept while
+ * `everywhere` is on, so switching back restores the drawn area.
+ */
+export interface InterventionSettings {
+  enabled: boolean;
+  kind: InterventionKind;
+  /** ms from the start of the run */
+  time: number;
+  /** new τ (ms) for tau_close / tau_in; amplitude for a shock */
+  value: number;
+  /** shock duration (ms) */
+  duration: number;
+  everywhere: boolean;
+  region: Rect;
+}
+
+/** Slider ranges and starting values per kind. Starting values were measured on the Reentry preset (see the plan). */
+export const INTERVENTION_KINDS: Record<InterventionKind, { label: string; min: number; max: number; step: number; start: number; unit: string }> = {
+  // A full shock of the S1 strength (1 for 2 ms) stopped reentry at every time tried (600-1300 ms)
+  shock: { label: 'Shock', min: 0.1, max: 5, step: 0.1, start: 1, unit: '' },
+  // tau_close 250 from 600-900 ms stopped reentry every time; 150 only sometimes
+  tau_close: { label: 'Change τ_close', min: 20, max: 400, step: 5, start: 250, unit: 'ms' },
+  // tau_in 0.6-0.65 from 600-1000 ms stopped reentry every time; 0.55 only sometimes
+  tau_in: { label: 'Change τ_in', min: 0.1, max: 1.5, step: 0.05, start: 0.65, unit: 'ms' },
+};
+export const SHOCK_DURATION = { min: 0.5, max: 10, start: 2 };
+export const DEFAULT_INTERVENTION: InterventionSettings = {
+  enabled: false,
+  kind: 'shock',
+  time: 700,
+  value: INTERVENTION_KINDS.shock.start,
+  duration: SHOCK_DURATION.start,
+  everywhere: true,
+  region: { row: 0, col: 0, width: 50, height: 100 },
+};
+const defaultInterventions = (): InterventionSettings[] =>
+  Array.from({ length: MAX_INTERVENTIONS }, () => ({ ...DEFAULT_INTERVENTION, region: { ...DEFAULT_INTERVENTION.region } }));
+
 /** tau_close varies linearly from the left to the right column. */
 export interface ArrhythmiaGradientSettings {
   enabled: boolean;
@@ -58,6 +99,8 @@ interface ArrhythmiaState {
   scar: CircleRegion;
   isthmus: IsthmusSettings;
   repolarizationGradient: ArrhythmiaGradientSettings;
+  /** Interventions during the run (Advanced mode only; ignored in basic mode). */
+  interventions: InterventionSettings[];
   /** Seed of the fibrosis pattern generator (same seed + settings = same pattern). */
   fibrosisSeed: number;
   simulationDuration: number;
@@ -97,6 +140,7 @@ export interface ArrhythmiaSettingsPayload {
   isthmus: IsthmusSettings;
   repolarizationGradient: ArrhythmiaGradientSettings;
   simulationDuration: number;
+  interventions: InterventionSettings[];
 }
 
 export const initialS1S2Protocol: S1S2Protocol = {
@@ -120,6 +164,7 @@ const initialState: ArrhythmiaState = {
   scar: DEFAULT_SCAR,
   isthmus: DEFAULT_ISTHMUS,
   repolarizationGradient: DEFAULT_ARRHYTHMIA_GRADIENT,
+  interventions: defaultInterventions(),
   fibrosisSeed: DEFAULT_FIBROSIS_SEED,
   simulationDuration: DEFAULT_ARRHYTHMIA_DURATION,
   results: null,
@@ -129,14 +174,29 @@ const initialState: ArrhythmiaState = {
 
 export type { ArrhythmiaState };
 
+/** The enabled interventions as the engine takes them. */
+export function interventionsOf(list: InterventionSettings[]): Intervention[] {
+  return list
+    .filter((iv) => iv.enabled)
+    .map((iv) => ({
+      time: iv.time,
+      kind: iv.kind,
+      value: iv.value,
+      duration: iv.duration,
+      region: iv.everywhere ? null : { ...iv.region },
+    }));
+}
+
 /**
  * The simulation request for the current settings. The Run button sends exactly this.
- * Without S2 (NORMAL type) only S1 is applied.
+ * Without S2 (NORMAL type) only S1 is applied. Interventions are sent only in Advanced
+ * mode, and only when at least one is enabled (so a basic-mode request is unchanged).
  */
-export function buildArrhythmiaRequest(state: ArrhythmiaState): ArrhythmiaSimulationParams {
+export function buildArrhythmiaRequest(state: ArrhythmiaState, advanced = false): ArrhythmiaSimulationParams {
   const p = state.s1s2Protocol;
   const s2On = state.selectedArrhythmiaType !== ArrhythmiaType.NORMAL;
   const g = state.repolarizationGradient;
+  const interventions = interventionsOf(state.interventions ?? []);
   return {
     ...state.tissueParams,
     s1Amplitude: p.s1Amplitude,
@@ -155,6 +215,7 @@ export function buildArrhythmiaRequest(state: ArrhythmiaState): ArrhythmiaSimula
     repolarizationGradient: g.enabled ? { left: g.left, right: g.right } : null,
     simulationDuration: state.simulationDuration,
     saveInterval: ARRHYTHMIA_SAVE_INTERVAL,
+    ...(advanced && interventions.length > 0 ? { interventions } : {}),
   };
 }
 
@@ -179,6 +240,7 @@ export const arrhythmiaSlice = createSlice({
       state.scar = DEFAULT_SCAR;
       state.isthmus = DEFAULT_ISTHMUS;
       state.fibrosisSeed = DEFAULT_FIBROSIS_SEED;
+      state.interventions = defaultInterventions();
 
       switch (action.payload) {
         case ArrhythmiaType.NORMAL:
@@ -242,6 +304,19 @@ export const arrhythmiaSlice = createSlice({
       state.isthmus = next;
     },
 
+    /** Change one intervention slot. A new kind starts at that kind's starting value. */
+    setIntervention: (state, action: PayloadAction<{ index: number; update: Partial<InterventionSettings> }>) => {
+      const { index, update } = action.payload;
+      if (index < 0 || index >= state.interventions.length) return;
+      const prev = state.interventions[index];
+      const next = { ...prev, ...update };
+      if (update.kind && update.kind !== prev.kind && update.value === undefined) next.value = INTERVENTION_KINDS[update.kind].start;
+      const range = INTERVENTION_KINDS[next.kind];
+      next.value = Math.max(range.min, Math.min(range.max, next.value));
+      next.time = Math.max(0, next.time);
+      state.interventions[index] = next;
+    },
+
     setArrhythmiaGradient: (state, action: PayloadAction<Partial<ArrhythmiaGradientSettings>>) => {
       state.repolarizationGradient = { ...state.repolarizationGradient, ...action.payload };
     },
@@ -278,6 +353,7 @@ export const arrhythmiaSlice = createSlice({
       state.isthmus = { ...p.isthmus };
       state.repolarizationGradient = { ...p.repolarizationGradient };
       state.simulationDuration = p.simulationDuration;
+      state.interventions = (p.interventions ?? defaultInterventions()).map((iv) => ({ ...iv, region: { ...iv.region } }));
     },
   },
 });
@@ -291,6 +367,7 @@ export const {
   setFibrosisSeed,
   setScar,
   setIsthmus,
+  setIntervention,
   setArrhythmiaGradient,
   setArrhythmiaDuration,
   setArrhythmiaResults,

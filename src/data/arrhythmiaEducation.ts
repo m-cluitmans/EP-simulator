@@ -55,6 +55,11 @@ export const arrhythmiaParameterTooltips = {
     content: `Two circular scars with an open channel (the isthmus) between them, at the column you choose. The wave enters a narrow channel and must then excite the wide tissue beyond it: a small source drives a large sink. If the excitability is low, the few cells at the exit cannot supply enough current and the wave blocks there, even though it got through the narrowest point. In this model the default cell (τ_in 0.3) is so excitable that even a 1-cell gap conducts; at τ_in 0.8 a 2-cell gap blocks and a 3-cell gap conducts (measured on this 100 × 100 grid).`,
     physiological: 'Surviving channels through a post-infarction scar are the isthmuses of scar-related VT. Block and slow conduction at their exits help explain why the circuit is unidirectional and why ablation targets the isthmus.'
   },
+  interventions: {
+    title: 'Interventions during the run (Advanced)',
+    content: `Up to three changes at a time you choose. A shock adds a current pulse to all cells or to a rectangle (a partial shock). Changing τ_close or τ_in sets that parameter, from that time on, in all cells or in a rectangle. Measured on the Reentry preset (1500-3000 ms runs): a full shock of amplitude 1 for 2 ms stopped reentry at every time tried (600 to 1300 ms); shocks on the left 50, 60 or 75 % of the tissue did not, on 90 % it did. τ_close 250 ms from 600-900 ms stopped reentry within two turns; τ_close 150 ms slowed it (cycle length 169 → about 250 ms) and stopped it only for some start times. τ_in 0.6-0.65 ms stopped it every time; 0.5 slowed it.`,
+    physiological: 'A shock works by exciting all excitable tissue at once, so the reentrant wave runs into refractory tissue everywhere; a shock that leaves enough excitable tissue unexcited fails. Class III drugs lengthen refractoriness (and so the wavelength), class I drugs reduce the sodium current (slower conduction, less excitability), which can stop reentry but can also make it easier to start.'
+  },
   fibroticFraction: {
     title: 'Fibrotic fraction',
     content: `The share of grid cells that are fibrotic, counted after the pattern has been generated. Use this number, not the density setting, when you compare patterns.`,

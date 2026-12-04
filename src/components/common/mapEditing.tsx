@@ -6,8 +6,14 @@ import { GridCell } from './GridCanvas';
  * - inspect: hover shows a cell's action potential, a click keeps it (the default)
  * - drawS2: drag a rectangle (or square) for S2; a click moves S2 to that cell
  * - placeCircle: drag from the centre outwards for the obstacle or scar; a click moves it
+ * - drawIv0..2: drag a rectangle for the area of an intervention; a click moves it
  */
-export type MapTool = 'inspect' | 'drawS2' | 'placeCircle';
+export type MapTool = 'inspect' | 'drawS2' | 'placeCircle' | InterventionTool;
+/** Draw the area of intervention 1, 2 or 3 (Arrhythmia tab, Advanced mode). */
+export type InterventionTool = 'drawIv0' | 'drawIv1' | 'drawIv2';
+export const interventionTool = (index: number): InterventionTool => `drawIv${index}` as InterventionTool;
+/** The intervention slot a tool draws, or null. */
+export const interventionOfTool = (tool: MapTool): number | null => (tool.startsWith('drawIv') ? Number(tool.slice(6)) : null);
 
 export interface MapToolOption {
   tool: MapTool;

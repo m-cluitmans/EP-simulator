@@ -19,15 +19,16 @@ function section(id, bytes) { return [id, ...uleb(bytes.length), ...bytes]; }
 
 function buildStepRuns() {
   const I32 = 0x7f, F64 = 0x7c, V128 = 0x7b;
-  // stepRuns(vOff, vnOff, hOff, isOff, itcOff, runsOff, nRuns, colsB, D, dt, invTauIn, invTauOut, invTauOpen, vGate)
-  const params = [I32, I32, I32, I32, I32, I32, I32, I32, F64, F64, F64, F64, F64, F64];
-  const P = { vOff: 0, vnOff: 1, hOff: 2, isOff: 3, itcOff: 4, runsOff: 5, nRuns: 6, colsB: 7, D: 8, dt: 9, invIn: 10, invOut: 11, invOpen: 12, vGate: 13 };
+  // stepRuns(vOff, vnOff, hOff, isOff, itcOff, itiOff, runsOff, nRuns, colsB, D, dt, invTauOut, invTauOpen, vGate)
+  // itcOff / itiOff: per-cell 1/tau_close and 1/tau_in
+  const params = [I32, I32, I32, I32, I32, I32, I32, I32, I32, F64, F64, F64, F64, F64];
+  const P = { vOff: 0, vnOff: 1, hOff: 2, isOff: 3, itcOff: 4, itiOff: 5, runsOff: 6, nRuns: 7, colsB: 8, D: 9, dt: 10, invOut: 11, invOpen: 12, vGate: 13 };
   let nl = params.length;
   const L = {};
   const locals = [];
   const local = (name, type) => { L[name] = nl++; locals.push(type); };
   ['r', 'c', 'end', 'a', 'p'].forEach((n) => local(n, I32));
-  ['sD', 'sdt', 'sIn', 'sOut', 'sOpen', 'sGate', 'one', 'zero', 'four', 'vc', 'hc', 'vn', 'hn'].forEach((n) => local(n, V128));
+  ['sD', 'sdt', 'sOut', 'sOpen', 'sGate', 'one', 'zero', 'four', 'vc', 'hc', 'vn', 'hn'].forEach((n) => local(n, V128));
   ['fvc', 'fhc', 'fvn', 'fhn'].forEach((n) => local(n, F64));
 
   const code = [];
@@ -53,7 +54,7 @@ function buildStepRuns() {
   // push address base + c (+ extra)
   const addr = (base, extra) => { get(base); get(L.c); iadd(); if (extra === 'up') { get(P.colsB); isub(); } else if (extra === 'down') { get(P.colsB); iadd(); } else if (extra === 'left') { i32c(8); isub(); } else if (extra === 'right') { i32c(8); iadd(); } };
 
-  [[P.D, 'sD'], [P.dt, 'sdt'], [P.invIn, 'sIn'], [P.invOut, 'sOut'], [P.invOpen, 'sOpen'], [P.vGate, 'sGate']].forEach(([p, l]) => { get(p); splat(); set(L[l]); });
+  [[P.D, 'sD'], [P.dt, 'sdt'], [P.invOut, 'sOut'], [P.invOpen, 'sOpen'], [P.vGate, 'sGate']].forEach(([p, l]) => { get(p); splat(); set(L[l]); });
   f64c(1); splat(); set(L.one);
   f64c(0); splat(); set(L.zero);
   f64c(4); splat(); set(L.four);
@@ -75,7 +76,7 @@ function buildStepRuns() {
   get(L.four); get(L.vc); vmul(); vsub();
   // dv = D*lap + h v v (1-v) invIn - v invOut + istim
   set(L.vn); get(L.sD); get(L.vn); vmul();
-  get(L.hc); get(L.vc); vmul(); get(L.vc); vmul(); get(L.one); get(L.vc); vsub(); vmul(); get(L.sIn); vmul(); vadd();
+  get(L.hc); get(L.vc); vmul(); get(L.vc); vmul(); get(L.one); get(L.vc); vsub(); vmul(); addr(P.itiOff); vload(); vmul(); vadd();
   get(L.vc); get(L.sOut); vmul(); vsub();
   addr(P.isOff); vload(); vadd();
   // vn = vc + dt*dv, clamped
@@ -99,7 +100,7 @@ function buildStepRuns() {
   addr(P.vOff, 'up'); fload(); addr(P.vOff, 'down'); fload(); fadd(); addr(P.vOff, 'left'); fload(); fadd(); addr(P.vOff, 'right'); fload(); fadd();
   f64c(4); get(L.fvc); fmul(); fsub();
   set(L.fvn); get(P.D); get(L.fvn); fmul();
-  get(L.fhc); get(L.fvc); fmul(); get(L.fvc); fmul(); f64c(1); get(L.fvc); fsub(); fmul(); get(P.invIn); fmul(); fadd();
+  get(L.fhc); get(L.fvc); fmul(); get(L.fvc); fmul(); f64c(1); get(L.fvc); fsub(); fmul(); addr(P.itiOff); fload(); fmul(); fadd();
   get(L.fvc); get(P.invOut); fmul(); fsub();
   addr(P.isOff); fload(); fadd();
   set(L.fvn); get(L.fvc); get(P.dt); get(L.fvn); fmul(); fadd(); set(L.fvn);

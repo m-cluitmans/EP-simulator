@@ -11,6 +11,7 @@ import {
   TissueParams,
   TissueSimulationResults,
   StimulusRegion,
+  ParamEvent,
   DEFAULT_SAVE_INTERVAL,
   runTissue,
   rectCells,
@@ -20,7 +21,7 @@ import {
   resolveTissueParams,
   stimulusWindowsOfCell
 } from './TissueModel';
-import { Beat, beatsOfCell, classifyBeats } from './measurements';
+import { Beat, beatsOfCell, classifyBeats, REPOLARIZATION_THRESHOLD, STIMULUS_RESPONSE_DELAY } from './measurements';
 
 export interface Rect {
   row: number;    // top row
@@ -46,6 +47,26 @@ export interface IsthmusRegion {
   radius: number;
 }
 
+/**
+ * An intervention during the run (Advanced mode). From `time` (ms) on:
+ * - tau_close: the cells use τ_close = value (ms); longer refractoriness, like a class III drug
+ * - tau_in: the cells use τ_in = value (ms); slower upstroke and conduction, like a class I drug
+ * - shock: a current pulse of amplitude `value` for `duration` ms
+ * `region` null = all cells, otherwise a rectangle (a partial shock or a local change).
+ * These are analogies, not drug or defibrillation models.
+ */
+export type InterventionKind = 'tau_close' | 'tau_in' | 'shock';
+export interface Intervention {
+  time: number;
+  kind: InterventionKind;
+  value: number;
+  /** Shock duration (ms); ignored for parameter changes. */
+  duration: number;
+  region: Rect | null;
+}
+/** At most this many interventions per run. */
+export const MAX_INTERVENTIONS = 3;
+
 export interface ArrhythmiaSimulationParams extends TissueParams {
   s1Amplitude: number;
   s1Duration: number;
@@ -66,6 +87,8 @@ export interface ArrhythmiaSimulationParams extends TissueParams {
   isthmus?: IsthmusRegion;
   /** Linear tau_close gradient, left column to right column (ms). null/undefined = uniform. */
   repolarizationGradient?: { left: number; right: number } | null;
+  /** Changes during the run (Advanced mode), at most MAX_INTERVENTIONS. */
+  interventions?: Intervention[];
 }
 
 /**
@@ -90,8 +113,22 @@ export interface ReentryAnalysis {
   lastTime: number | null;
   /** Largest number of extra activations of a single cell (= completed reentrant cycles). */
   cycles: number;
-  /** True when reentrant activations are still happening in the last 300 ms of the run. */
+  /**
+   * True when reentrant activations happen in the last 300 ms of the run and the tissue is
+   * not quiet at the end (see quietAtEnd).
+   */
   sustained: boolean;
+  /**
+   * True when every cell is below the repolarization level (v < 0.1) in the last frame. With no
+   * stimulus to come, nothing can start again: any reentry has ended.
+   */
+  quietAtEnd: boolean;
+}
+
+/** Start and end (ms) of a shock; used to tell activations the shock caused directly. */
+export interface ShockWindow {
+  startTime: number;
+  endTime: number;
 }
 
 export interface S2Analysis {
@@ -281,7 +318,14 @@ export function analyzeReentry(
   expectedActivations: number,
   duration: number,
   /** S2 start time when S2 did not propagate: cells S2 stimulated directly may respond once more. */
-  localS2Start: number | null = null
+  localS2Start: number | null = null,
+  /**
+   * Shocks. A shock captured when at least MIN_REENTRY_CELLS cells close to its area activated
+   * while it was on or up to STIMULUS_RESPONSE_DELAY ms after it. Like S2, a captured shock
+   * explains one more activation per cell: the cell's first activation from the shock on
+   * (directly, or by the wave a partial shock starts in recovered tissue).
+   */
+  shocks: ShockWindow[] = []
 ): ReentryAnalysis & { locations: { row: number; col: number }[] } {
   const { rows, cols, nonConducting } = results;
   const n = rows * cols;
@@ -292,6 +336,23 @@ export function analyzeReentry(
   let lastTime: number | null = null;
   const candidates: { c: number; t: number }[] = [];
 
+  // Which shocks captured: cells near the shock that fired a real beat during it
+  const isShockWindow = (w: { startTime: number; endTime: number }, shock: ShockWindow) =>
+    Math.abs(w.startTime - shock.startTime) < 1e-6 && Math.abs(w.endTime - shock.endTime) < 1e-6;
+  const captures = shocks.map(() => 0);
+  if (shocks.length > 0) {
+    for (let c = 0; c < n; c++) {
+      if (nonConducting[c]) continue;
+      const windows = stimulusWindowsOfCell(results, c);
+      const beats = classifyBeats(beatsOfCell(results, c), windows, referenceApd).filter((b) => !b.stimulusResponse);
+      shocks.forEach((shock, k) => {
+        if (!windows.some((w) => isShockWindow(w, shock))) return;
+        if (beats.some((b) => b.activation >= shock.startTime && b.activation <= shock.endTime + STIMULUS_RESPONSE_DELAY)) captures[k]++;
+      });
+    }
+  }
+  const capturedShocks = shocks.filter((_, k) => captures[k] >= MIN_REENTRY_CELLS);
+
   for (let c = 0; c < n; c++) {
     if (nonConducting[c]) continue;
     const all: Beat[] = beatsOfCell(results, c);
@@ -300,9 +361,13 @@ export function analyzeReentry(
     const expected = expectedActivations +
       (localS2Start !== null && windows.some((w) => Math.abs(w.startTime - localS2Start) < 1e-6) ? 1 : 0);
     if (all.length <= expected) continue; // cannot have extra activations
-    const acts = classifyBeats(all, windows, referenceApd)
+    let acts = classifyBeats(all, windows, referenceApd)
       .filter((b) => !b.stimulusResponse)
       .map((b) => b.activation);
+    for (const shock of capturedShocks) {
+      const k = acts.findIndex((t) => t >= shock.startTime);
+      if (k >= 0) acts = acts.filter((_, i) => i !== k);
+    }
     const extra = acts.length - expected;
     if (extra <= 0) continue;
     cellCount++;
@@ -326,15 +391,26 @@ export function analyzeReentry(
   }
 
   const detected = cellCount >= MIN_REENTRY_CELLS;
+  const quietAtEnd = isQuietAtEnd(results);
   return {
     detected,
     cellCount,
     firstTime,
     lastTime,
     cycles,
-    sustained: detected && lastTime !== null && lastTime >= duration - SUSTAINED_WINDOW,
+    sustained: detected && lastTime !== null && lastTime >= duration - SUSTAINED_WINDOW && !quietAtEnd,
+    quietAtEnd,
     locations: detected ? locations : []
   };
+}
+
+/** True when every cell is below REPOLARIZATION_THRESHOLD in the last stored frame. */
+export function isQuietAtEnd(results: TissueSimulationResults): boolean {
+  const n = results.rows * results.cols;
+  const k = results.frameTimes.length - 1;
+  const { frames } = results;
+  for (let c = k * n; c < (k + 1) * n; c++) if (frames[c] >= REPOLARIZATION_THRESHOLD) return false;
+  return true;
 }
 
 /**
@@ -448,6 +524,26 @@ export function simulateArrhythmia(
     });
   }
 
+  // Interventions: shocks are stimuli, parameter changes are events of the solver
+  const interventions = (params.interventions ?? []).slice(0, MAX_INTERVENTIONS);
+  const regionCells = (r: Rect | null) => (r ? rectCells(rows, cols, r.row, r.col, r.width, r.height) : null);
+  const shocks: ShockWindow[] = [];
+  const paramEvents: ParamEvent[] = [];
+  for (const iv of interventions) {
+    if (iv.kind === 'shock') {
+      if (!(iv.value > 0) || !(iv.duration > 0)) continue;
+      stimuli.push({
+        startTime: iv.time,
+        duration: iv.duration,
+        amplitude: iv.value,
+        cells: regionCells(iv.region) ?? rectCells(rows, cols, 0, 0, cols, rows)
+      });
+      shocks.push({ startTime: iv.time, endTime: iv.time + iv.duration });
+    } else if (iv.value > 0) {
+      paramEvents.push({ time: iv.time, param: iv.kind, value: iv.value, cells: regionCells(iv.region) });
+    }
+  }
+
   const results = runTissue(
     {
       params: tissueParams,
@@ -455,6 +551,7 @@ export function simulateArrhythmia(
       stimuli,
       nonConducting,
       tauCloseGradient: params.repolarizationGradient ?? null,
+      paramEvents,
       saveInterval: params.saveInterval ?? DEFAULT_SAVE_INTERVAL
     },
     progressCallback
@@ -464,7 +561,10 @@ export function simulateArrhythmia(
   const s2 = analyzeS2(results, s2Location, s2StartTime, s2Enabled);
   const expectedActivations = s2Enabled && s2.outcome !== 'no-capture' ? 2 : 1;
   const noCapture = s2Enabled && s2.outcome === 'no-capture';
-  const reentry = analyzeReentry(results, expectedActivations, duration, noCapture ? s2StartTime : null);
+  // Stimulus windows are stored at whole time steps: match the shocks to them the same way
+  const dt = results.dt;
+  const shockWindows = shocks.map((w) => ({ startTime: Math.round(w.startTime / dt) * dt, endTime: Math.round(w.endTime / dt) * dt }));
+  const reentry = analyzeReentry(results, expectedActivations, duration, noCapture ? s2StartTime : null, shockWindows);
 
   return {
     ...results,
@@ -478,7 +578,8 @@ export function simulateArrhythmia(
       firstTime: reentry.firstTime,
       lastTime: reentry.lastTime,
       cycles: reentry.cycles,
-      sustained: reentry.sustained
+      sustained: reentry.sustained,
+      quietAtEnd: reentry.quietAtEnd
     },
     s2: { outcome: s2.outcome, sides: s2.sides },
     fibroticFraction: maskFraction(nonConducting),

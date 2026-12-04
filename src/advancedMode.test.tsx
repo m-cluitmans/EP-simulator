@@ -11,7 +11,7 @@ import { buildCellRequest, updateCellStimulus } from './store/slices/cellSlice';
 import { decodeShareHash, defaultSettings, encodeShareHash } from './utils/shareLink';
 import { s1Starts } from './models/MitchellSchaefferModel';
 import {
-  ArrhythmiaType, FibrosisPattern, buildArrhythmiaRequest, setArrhythmiaType, setIsthmus
+  ArrhythmiaType, FibrosisPattern, INTERVENTION_KINDS, buildArrhythmiaRequest, setArrhythmiaType, setIntervention, setIsthmus
 } from './store/slices/arrhythmiaSlice';
 import { isthmusEdgeRadius } from './models/ArrhythmiaModel';
 
@@ -149,5 +149,59 @@ describe('Advanced mode, Arrhythmia tab: the isthmus', () => {
     const back = decodeShareHash(encodeShareHash({ tab: 'arrhythmia', settings: withIsthmus, advanced: true })).payload;
     expect(back?.tab === 'arrhythmia' && back.settings.isthmus).toEqual({ gap: 3, col: 40, radius: 30, toEdges: false });
     expect(back?.tab === 'arrhythmia' && back.settings.fibrosisPattern).toBe(FibrosisPattern.ISTHMUS);
+  });
+});
+
+describe('Advanced mode, Arrhythmia tab: interventions', () => {
+  afterEach(() => {
+    act(() => {
+      store.dispatch(setArrhythmiaType(ArrhythmiaType.REENTRY));
+    });
+  });
+
+  test('the panel appears only in Advanced mode; Add enables a slot', () => {
+    render(<App />);
+    fireEvent.click(within(nav()).getByText('Arrhythmia'));
+    expect(screen.queryByLabelText('Interventions')).toBeNull();
+    act(() => {
+      store.dispatch(setAdvanced(true));
+    });
+    const panel = screen.getByLabelText('Interventions');
+    fireEvent.click(within(panel).getByText('+ Add an intervention'));
+    expect(store.getState().arrhythmia.interventions[0].enabled).toBe(true);
+    expect(within(panel).getByTestId('intervention-0')).toBeInTheDocument();
+    // A partial shock adds a map tool to draw its area
+    fireEvent.click(within(panel).getByLabelText(/Shock all cells/));
+    expect(screen.getByRole('button', { name: 'Draw area ⚡1' })).toBeInTheDocument();
+  });
+
+  test('requests carry interventions only in Advanced mode', () => {
+    act(() => {
+      store.dispatch(setArrhythmiaType(ArrhythmiaType.REENTRY));
+      store.dispatch(setIntervention({ index: 1, update: { enabled: true, kind: 'tau_close', time: 650 } }));
+    });
+    const s = store.getState().arrhythmia;
+    // A new kind starts at its own starting value
+    expect(s.interventions[1].value).toBe(INTERVENTION_KINDS.tau_close.start);
+    expect(buildArrhythmiaRequest(s)).not.toHaveProperty('interventions');
+    expect(buildArrhythmiaRequest(s, true).interventions).toEqual([
+      { time: 650, kind: 'tau_close', value: 250, duration: 2, region: null },
+    ]);
+    // Nothing enabled: the advanced request equals the basic one
+    act(() => {
+      store.dispatch(setArrhythmiaType(ArrhythmiaType.REENTRY));
+    });
+    const t = store.getState().arrhythmia;
+    expect(buildArrhythmiaRequest(t, true)).toEqual(buildArrhythmiaRequest(t));
+  });
+
+  test('links carry the interventions', () => {
+    const settings = defaultSettings('arrhythmia');
+    const interventions = settings.interventions.map((iv) => ({ ...iv, region: { ...iv.region } }));
+    interventions[0] = { ...interventions[0], enabled: true, time: 800, everywhere: false, region: { row: 0, col: 0, width: 90, height: 100 } };
+    interventions[2] = { ...interventions[2], enabled: true, kind: 'tau_in', value: 0.6, time: 600 };
+    const back = decodeShareHash(encodeShareHash({ tab: 'arrhythmia', settings: { ...settings, interventions }, advanced: true }));
+    expect(back.adjusted).toEqual([]);
+    expect(back.payload?.tab === 'arrhythmia' && back.payload.settings.interventions).toEqual(interventions);
   });
 });

@@ -218,8 +218,28 @@ case (slope > 1 and alternans).
 - With the isthmus, the CV over columns 20–80 crosses the gap, so its wavelength is not a plane-wave
   value (the readout says so).
 
-Not yet tested: whether a too-small S2 fails to start a wave (goal 5's tutorial task). Given the
-discrete behaviour above it may not, at the default τ_in; measure before writing the task.
+**Too-small S2 (goal 5's tutorial task), measured 14 Dec:** S2 square at row 50, col 75, the Tissue
+tab's default S2 (amplitude 1, 1 ms), given at 700 ms after S1 (tissue recovered; the same sizes as
+without S1). "Propagates" = a cell 25 columns away fires.
+
+| D | 0.1 | 0.25 | 0.5 | 0.75 | 1 | 1.5 | 2 |
+|---|---|---|---|---|---|---|---|
+| smallest S2 that propagates (cells, τ_in 0.3) | 1 | 1 | 2 | 2 | 2 | 3 | 3 |
+
+- **At the default D 0.1 every S2 propagates** (the same discrete-cell reason as the isthmus). The
+  task needs **D 2** (the same D the pseudo-ECG note asks for): a **2-cell S2 fails, 3 propagates**.
+  The S2 size slider starts at 2, so the failing size is reachable.
+- The failure is source–sink, not "fires but doesn't spread": the S2 cells themselves stay low
+  (peak v 0.06 at D 2), because their stimulus current leaks into the neighbours.
+- **Lower excitability needs a bigger S2:** τ_in 0.5 → D 1: 3 cells, D 2: 4 cells (3 fails).
+- **A stronger S2 needs fewer cells:** D 2, amplitude 2 for 2 ms → 2 cells; 2 for 10 ms → 1 cell.
+- The size grows roughly like √D (the length constant), in steps because the grid is coarse:
+  D 0.5 → 2 cells, D 2 (four times as large) → 3. Don't ask for an exact factor of 2.
+- Locked in `src/models/__tests__/sourceSink.test.ts`.
+
+Task wording (draft): *Set D to 2 and S1–S2 with S2 at 700 ms. Make S2 as small as the slider
+allows (2) and run. Then 3. What happens to the S2 cells themselves? Predict, then test: does a
+weaker cell (τ_in 0.5) need a bigger or smaller S2? And at D 0.1?*
 
 ### 4 Dec 2026: item 4 is built
 
@@ -281,8 +301,11 @@ Item 4 committed as f3cb642.
 - **Reentry** (default preset): the dominant period of the trace is 165–180 ms at four electrode
   positions, against a cycle length of 168 ms (within 10 %): a monomorphic VT-like trace.
 
-Next: item 6 (a week of testing with a teacher). Before that: measure the too-small-S2 task (goal 5),
-and check MitchellSchaeffer in the course's openCARP version for the OpenCARP box.
+**14 Dec 2026: items 0–5 merged into `master` and pushed (985c3c4)** for the server build. The
+too-small-S2 task is measured (see item 3 above).
+
+Next: item 6 (a week of testing with a teacher). Before that: check MitchellSchaeffer in the course's
+openCARP version for the OpenCARP box.
 
 ## Bridge to OpenCARP
 
